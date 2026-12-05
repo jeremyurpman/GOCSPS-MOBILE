@@ -1,0 +1,6 @@
+{
+  "name": "GoCSPS Mobile",
+  "description": "GoCSPS Mobile app featuring signup/login, subscription paywall, Bluetooth and Wi-Fi AR glasses connectivity, safety inspection AI tab, gallery, and settings.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
