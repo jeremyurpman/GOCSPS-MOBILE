@@ -104,7 +104,7 @@ export default function App() {
   // Flag to track whether cloud gallery has finished initial loading for current user
   const [isCloudLoaded, setIsCloudLoaded] = useState<boolean>(false);
 
-  // Fetch cloud account data on initial mount and whenever logged in user changes
+  // Fetch cloud account data on initial mount, window focus, visibility change, and whenever logged in user changes
   useEffect(() => {
     if (user?.email) {
       setIsCloudLoaded(false);
@@ -134,6 +134,31 @@ export default function App() {
     } else {
       setIsCloudLoaded(true);
     }
+
+    const handleFocusOrVisible = () => {
+      if (document.visibilityState === 'visible' && user?.email) {
+        fetch('/api/user/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: user.email }),
+        })
+          .then((res) => res.json())
+          .then((data) => {
+            if (data.success && data.user && Array.isArray(data.user.gallery)) {
+              const cloudGal = sanitizeGalleryList(data.user.gallery);
+              setGallery((currentGal) => mergeGalleries(cloudGal, currentGal));
+            }
+          })
+          .catch((err) => console.warn('Cross-device sync error:', err));
+      }
+    };
+
+    window.addEventListener('focus', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleFocusOrVisible);
+    return () => {
+      window.removeEventListener('focus', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleFocusOrVisible);
+    };
   }, [user?.email]);
 
   // Persist user to localStorage under both active session and account profile key

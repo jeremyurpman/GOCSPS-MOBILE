@@ -46,71 +46,9 @@ export const AITab: React.FC<AITabProps> = ({
   onNavigateTab,
   onOpenPaywall,
 }) => {
-  const ENVIRONMENT_OPTIONS = [
-    'Industrial Construction Site',
-    'Electrical High Voltage Substation',
-    'Chemical & Petrochemical Facility',
-    'Manufacturing & Machine Shop',
-    'Logistics & Automated Warehouse',
-    'Laboratory Cleanroom',
-    'Rail Yard & Track Work Zone',
-    'Shop & Maintenance Warehouse',
-    'Food Processing & Packaging Facility',
-    'Meat, Poultry & Egg Processing Plant',
-  ];
-
-  const REGULATORY_STANDARDS_OPTIONS = [
-    '29 CFR 1910 General Industry',
-    '29 CFR 1926 Construction',
-    'EM 385 1-1',
-    'Title 49 USC (Part A Safety: Chapters 201-213)',
-    'Title 49 CFR (Part 213/ 214 / 229 / 234)',
-  ];
-
-  const FOOD_SPECIFIC_OPTIONS = [
-    'HACCP 9 CFR Part 417 (Critical Control Points)',
-    'Sanitation Requirements 9 CFR Part 416',
-    'Worker Safety OSHA: 29 CFR 1910',
-    '21 CFR Part 117 Food Manufacturing Code (FDA)',
-    'USDA 9CFR Chapter III Meat, poultry and Processed Egg Safety',
-  ];
-
-  const [selectedContexts, setSelectedContexts] = useState<string[]>([
-    'Industrial Construction Site',
-    'Rail Yard & Track Work Zone',
-  ]);
-
-  const [selectedStandards, setSelectedStandards] = useState<string[]>([
-    '29 CFR 1910 General Industry',
-    '29 CFR 1926 Construction',
-  ]);
-
-  const [selectedFoodStandards, setSelectedFoodStandards] = useState<string[]>([]);
-
-  const toggleContext = (option: string) => {
-    setSelectedContexts((prev) => {
-      if (prev.includes(option)) {
-        if (prev.length === 1) return prev;
-        return prev.filter((item) => item !== option);
-      } else {
-        return [...prev, option];
-      }
-    });
-  };
-
-  const toggleStandard = (option: string) => {
-    setSelectedStandards((prev) =>
-      prev.includes(option) ? prev.filter((item) => item !== option) : [...prev, option]
-    );
-  };
-
-  const toggleFoodStandard = (option: string) => {
-    setSelectedFoodStandards((prev) =>
-      prev.includes(option) ? prev.filter((item) => item !== option) : [...prev, option]
-    );
-  };
-
-  const siteContext = selectedContexts.join(', ');
+  const siteContext = 'General Workplace Environment';
+  const selectedStandards: string[] = [];
+  const selectedFoodStandards: string[] = [];
   const customPrompt = '';
   const videoRef = useRef<HTMLVideoElement>(null);
   const [jumpToast, setJumpToast] = useState<string | null>(null);
@@ -242,67 +180,35 @@ export const AITab: React.FC<AITabProps> = ({
     }
 
     try {
-      let requestBody: Record<string, any> = {
-        mimeType,
-        siteContext,
-        selectedStandards,
-        selectedFoodStandards,
-        customPrompt,
-        stream: true,
-      };
+
 
       const videoDurationSecFromEl =
         isVideoMedia && videoRef.current && isFinite(videoRef.current.duration) && videoRef.current.duration > 0
           ? Number(videoRef.current.duration.toFixed(2))
           : undefined;
 
-      if (isVideoMedia) {
-        const videoBlob = uploadedVideoFile || (selectedMediaId ? await getVideoBlob(selectedMediaId) : null);
-        if (selectedMediaUrl.startsWith('/api/media/') && !videoBlob) {
-          // Server holds the video file and extracts up to 12 high-res frames evenly across full duration
-          requestBody.imageBase64 = selectedMediaUrl;
-          if (videoDurationSecFromEl) requestBody.mediaDurationSeconds = videoDurationSecFromEl;
-        } else {
-          // Prefer client-side even frame sampling when blob/video is available locally (1-2 MB compact payload),
-          // falling back to server media extraction if browser cannot seek/decode the video codec.
-          const source = videoBlob || selectedMediaUrl;
-          setAnalysisStatusText('Sampling up to 20 high-resolution frames evenly across full video...');
-          const sampled = await sampleVideoFramesEvenlyClient(source, 20);
-          if (sampled.frames.length > 0) {
-            requestBody.sampledFrames = sampled.frames;
-            requestBody.mediaDurationSeconds = sampled.durationSeconds || videoDurationSecFromEl;
-          } else if (selectedMediaUrl.startsWith('/api/media/') || selectedMediaUrl.startsWith('http')) {
-            requestBody.imageBase64 = selectedMediaUrl;
-            if (videoDurationSecFromEl) requestBody.mediaDurationSeconds = videoDurationSecFromEl;
-          } else if (selectedMediaUrl.startsWith('blob:')) {
-            const response = await fetch(selectedMediaUrl);
-            const blob = await response.blob();
-            if (blob.size > 24 * 1024 * 1024) {
-              throw new Error('Could not decode video frames in browser and file exceeds 24MB direct transfer limit. Try re-uploading an MP4/MOV file.');
-            }
-            const payloadBase64 = await new Promise<string>((resolve) => {
-              const reader = new FileReader();
-              reader.onloadend = () => resolve((reader.result as string) || '');
-              reader.readAsDataURL(blob);
-            });
-            requestBody.imageBase64 = payloadBase64;
-          } else {
-            requestBody.imageBase64 = selectedMediaUrl;
-          }
+      let targetMediaUrl = selectedMediaUrl;
+      const videoBlob = uploadedVideoFile || (selectedMediaId ? await getVideoBlob(selectedMediaId) : null);
+
+      if (videoBlob || selectedMediaUrl.startsWith('blob:')) {
+        setAnalysisStatusText('Uploading media to server for inspection...');
+        const fileToUpload = videoBlob || (await (await fetch(selectedMediaUrl)).blob());
+        const uploadRes = await uploadMediaWithMeta(fileToUpload, selectedMediaId || `media_${Date.now()}`);
+        if (uploadRes?.url) {
+          targetMediaUrl = uploadRes.url;
+          setSelectedMediaUrl(targetMediaUrl);
         }
-      } else {
-        let payloadBase64 = selectedMediaUrl;
-        if (selectedMediaUrl.startsWith('blob:')) {
-          const response = await fetch(selectedMediaUrl);
-          const blob = await response.blob();
-          payloadBase64 = await new Promise<string>((resolve) => {
-            const reader = new FileReader();
-            reader.onloadend = () => resolve((reader.result as string) || '');
-            reader.readAsDataURL(blob);
-          });
-        }
-        requestBody.imageBase64 = payloadBase64;
       }
+
+      let requestBody: Record<string, any> = {
+        mimeType,
+        imageBase64: targetMediaUrl,
+        siteContext,
+        selectedStandards,
+        selectedFoodStandards,
+        customPrompt,
+        stream: true,
+      };
 
       const customKey = localStorage.getItem('gocsps_gemini_api_key') || '';
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -554,7 +460,7 @@ export const AITab: React.FC<AITabProps> = ({
             <Sparkles className="w-5 h-5 text-cyan-400" />
             <h2 className="text-lg font-extrabold text-white">AI Safety & Hazard Inspector</h2>
             <span className="text-[10px] bg-cyan-500/20 text-cyan-300 px-2 py-0.5 rounded-full border border-cyan-500/30 font-semibold">
-              Gemini 4 Hydrogen
+              Argus AI
             </span>
           </div>
           <p className="text-xs text-slate-300 mt-0.5">
@@ -681,139 +587,6 @@ export const AITab: React.FC<AITabProps> = ({
                 </div>
               </div>
             )}
-
-            {/* 1. Site / Work Environment Checklist */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="block text-[11px] font-semibold text-slate-300">
-                  Site / Work Environment
-                </label>
-                <span className="text-[10px] font-bold text-cyan-400 bg-cyan-950/80 px-2 py-0.5 rounded-full border border-cyan-500/30">
-                  {selectedContexts.length} Selected
-                </span>
-              </div>
-              <p className="text-[10px] text-slate-400">
-                Check active workplace environments that apply:
-              </p>
-
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-2 space-y-1 max-h-44 overflow-y-auto custom-scrollbar">
-                {ENVIRONMENT_OPTIONS.map((option) => {
-                  const isChecked = selectedContexts.includes(option);
-                  return (
-                    <button
-                      key={option}
-                      type="button"
-                      onClick={() => toggleContext(option)}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center justify-between transition-all border ${
-                        isChecked
-                          ? 'bg-cyan-950/70 border-cyan-500/50 text-cyan-200'
-                          : 'bg-slate-900/60 border-slate-800/80 text-slate-400 hover:border-slate-700 hover:text-slate-200'
-                      }`}
-                    >
-                      <span className="truncate pr-2">{option}</span>
-                      <div
-                        className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border transition-all ${
-                          isChecked
-                            ? 'bg-cyan-500 border-cyan-400 text-slate-950'
-                            : 'border-slate-700 bg-slate-900'
-                        }`}
-                      >
-                        {isChecked && <Check className="w-3 h-3 stroke-[3]" />}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* 2. General Regulatory Standards Checklist */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="block text-[11px] font-semibold text-slate-300">
-                  General & Regulatory Standards
-                </label>
-                <span className="text-[10px] font-bold text-blue-400 bg-blue-950/80 px-2 py-0.5 rounded-full border border-blue-500/30">
-                  {selectedStandards.length} Active
-                </span>
-              </div>
-              <p className="text-[10px] text-slate-400">
-                Select safety codes for AI inspection rules:
-              </p>
-
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-2 space-y-1 max-h-44 overflow-y-auto custom-scrollbar">
-                {REGULATORY_STANDARDS_OPTIONS.map((option) => {
-                  const isChecked = selectedStandards.includes(option);
-                  return (
-                    <button
-                      key={option}
-                      type="button"
-                      onClick={() => toggleStandard(option)}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center justify-between transition-all border ${
-                        isChecked
-                          ? 'bg-blue-950/70 border-blue-500/50 text-blue-200'
-                          : 'bg-slate-900/60 border-slate-800/80 text-slate-400 hover:border-slate-700 hover:text-slate-200'
-                      }`}
-                    >
-                      <span className="truncate pr-2">{option}</span>
-                      <div
-                        className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border transition-all ${
-                          isChecked
-                            ? 'bg-blue-500 border-blue-400 text-slate-950'
-                            : 'border-slate-700 bg-slate-900'
-                        }`}
-                      >
-                        {isChecked && <Check className="w-3 h-3 stroke-[3]" />}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* 3. Food Specific Standards Checklist */}
-            <div className="space-y-1.5 bg-amber-950/20 p-2.5 rounded-xl border border-amber-500/20">
-              <div className="flex items-center justify-between">
-                <label className="block text-[11px] font-bold text-amber-300 flex items-center gap-1.5">
-                  <ShieldCheck className="w-3.5 h-3.5 text-amber-400" />
-                  Food Specific Safety Standards
-                </label>
-                <span className="text-[10px] font-bold text-amber-300 bg-amber-950/80 px-2 py-0.5 rounded-full border border-amber-500/40">
-                  {selectedFoodStandards.length} Selected
-                </span>
-              </div>
-              <p className="text-[10px] text-amber-200/70">
-                Check FDA, USDA & HACCP sanitation codes:
-              </p>
-
-              <div className="bg-slate-950/90 border border-amber-900/40 rounded-xl p-2 space-y-1 max-h-48 overflow-y-auto custom-scrollbar">
-                {FOOD_SPECIFIC_OPTIONS.map((option) => {
-                  const isChecked = selectedFoodStandards.includes(option);
-                  return (
-                    <button
-                      key={option}
-                      type="button"
-                      onClick={() => toggleFoodStandard(option)}
-                      className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium flex items-center justify-between transition-all border ${
-                        isChecked
-                          ? 'bg-amber-950/70 border-amber-500/60 text-amber-200'
-                          : 'bg-slate-900/60 border-slate-800/80 text-slate-400 hover:border-amber-800/50 hover:text-amber-200'
-                      }`}
-                    >
-                      <span className="truncate pr-2">{option}</span>
-                      <div
-                        className={`w-4 h-4 rounded flex items-center justify-center shrink-0 border transition-all ${
-                          isChecked
-                            ? 'bg-amber-400 border-amber-300 text-slate-950'
-                            : 'border-slate-700 bg-slate-900'
-                        }`}
-                      >
-                        {isChecked && <Check className="w-3 h-3 stroke-[3]" />}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
 
             {/* Trigger Button */}
             <button
