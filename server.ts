@@ -937,7 +937,7 @@ app.post("/api/auth/login", (req, res) => {
   if (normalizedEmail === 'jeremy.urpman@gocsps.com') {
     user.credits = 999999;
   } else if (user.credits === undefined) {
-    user.credits = 50;
+    user.credits = 0;
   }
 
   res.json({
@@ -971,7 +971,7 @@ app.post("/api/auth/signup", (req, res) => {
     cardNumberLast4: cardNumberLast4 || "4242",
     lastSynced: new Date().toISOString(),
     gallery: [], // Distinct account-isolated gallery (blank as requested)
-    credits: normalizedEmail === 'jeremy.urpman@gocsps.com' ? 999999 : 50,
+    credits: normalizedEmail === 'jeremy.urpman@gocsps.com' ? 999999 : 0,
   };
 
   mockUserData[normalizedEmail] = newUser;

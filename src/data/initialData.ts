@@ -1,8 +1,8 @@
 import { GalleryItem, SubscriptionPlan, ARGlassesDevice, NotificationSettings, User } from '../types';
 
 export const INITIAL_USER: User = {
-  email: 'alex.rivera@gocsps.com',
-  name: 'Alex Rivera',
+  email: 'jeremy.urpman@gocsps.com',
+  name: 'Jeremy Urpman',
   role: 'Lead Safety Inspector',
   company: 'Apex Industrial Safety',
   subscribed: true,
@@ -10,7 +10,7 @@ export const INITIAL_USER: User = {
   subscriptionExpires: '2027-08-15T00:00:00.000Z',
   avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=250&q=80',
   lastSynced: new Date(Date.now() - 1000 * 60 * 12).toISOString(),
-  credits: 50,
+  credits: 999999,
 };
 
 export const SUBSCRIPTION_PLANS: SubscriptionPlan[] = [

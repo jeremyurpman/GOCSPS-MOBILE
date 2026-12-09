@@ -212,7 +212,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           <div className="space-y-1 max-w-lg">
             <div className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
               <Sparkles className="w-3 h-3 text-cyan-400" />
-              Gemini Vision AI Safety Engine
+              Argus AI Safety Engine
             </div>
             <h3 className="text-lg sm:text-xl font-bold text-white">
               Launch AI Visual Safety Inspection

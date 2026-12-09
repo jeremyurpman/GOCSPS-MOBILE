@@ -656,7 +656,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                     className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold transition-all flex items-center justify-center gap-1.5 mx-auto"
                   >
                     <Sparkles className="w-4 h-4" />
-                    Run Gemini AI Safety Scan
+                    Run Argus AI Safety Scan
                   </button>
                 </div>
               )}
@@ -700,7 +700,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                       onNavigateTab('ai');
                     }}
                     className="px-4 py-1.5 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 text-white font-bold flex items-center gap-1.5 shadow transition-all active:scale-95 cursor-pointer text-xs"
-                    title="Run through Gemini AI Inspector first to unlock PDF export"
+                    title="Run through Argus AI Inspector first to unlock PDF export"
                   >
                     <Sparkles className="w-3.5 h-3.5 text-cyan-300" />
                     <span>Run AI Inspector to Export PDF</span>

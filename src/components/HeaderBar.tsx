@@ -98,54 +98,11 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             </span>
           </button>
 
-          {/* Subscription Tier Badge */}
-          {user && (
-            <button
-              onClick={onOpenPaywall}
-              className={`flex items-center gap-1 text-xs px-1.5 py-1 sm:px-2.5 sm:py-1.5 rounded-lg border font-medium transition-all shrink-0 cursor-pointer ${
-                user.subscribed
-                  ? 'bg-gradient-to-r from-amber-500/20 to-yellow-500/20 border-amber-500/40 text-amber-300 hover:border-amber-400'
-                  : 'bg-red-500/10 border-red-500/30 text-red-300 hover:bg-red-500/20'
-              }`}
-              title="Subscription Status - Click to upgrade or view billing"
-            >
-              {user.subscribed ? (
-                <>
-                  <Crown className="w-3.5 h-3.5 text-amber-400 fill-amber-400/20" />
-                  <span className="hidden sm:inline text-[11px]">{user.plan}</span>
-                </>
-              ) : (
-                <>
-                  <Lock className="w-3.5 h-3.5 text-red-400" />
-                  <span className="hidden sm:inline text-[11px]">Pro</span>
-                </>
-              )}
-            </button>
-          )}
-
-          {/* Frame View Toggle Selector */}
+          {/* Frame View Toggle Selector (Fluid only) */}
           <div className="hidden md:flex items-center bg-slate-800/80 p-0.5 rounded-lg border border-slate-700 text-slate-400 text-xs shrink-0">
             <button
-              onClick={() => onSetFrameMode('ios')}
-              className={`px-1.5 py-0.5 rounded transition-all text-[10px] font-medium ${
-                frameMode === 'ios' ? 'bg-cyan-600 text-white shadow' : 'hover:text-slate-200'
-              }`}
-            >
-              iOS
-            </button>
-            <button
-              onClick={() => onSetFrameMode('android')}
-              className={`px-1.5 py-0.5 rounded transition-all text-[10px] font-medium ${
-                frameMode === 'android' ? 'bg-emerald-600 text-white shadow' : 'hover:text-slate-200'
-              }`}
-            >
-              Android
-            </button>
-            <button
               onClick={() => onSetFrameMode('responsive')}
-              className={`px-1.5 py-0.5 rounded transition-all text-[10px] font-medium ${
-                frameMode === 'responsive' ? 'bg-slate-700 text-white shadow' : 'hover:text-slate-200'
-              }`}
+              className="px-2 py-0.5 rounded transition-all text-[10px] font-medium bg-slate-700 text-white shadow"
             >
               Fluid
             </button>

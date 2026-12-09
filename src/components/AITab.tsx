@@ -398,7 +398,7 @@ export const AITab: React.FC<AITabProps> = ({
     setRequiredCreditsForCheck(requiredCredits);
 
     const hasUnlimited = isUnlimitedUser(user?.email);
-    const currentCredits = user?.credits ?? 50;
+    const currentCredits = user?.credits ?? 0;
 
     if (!hasUnlimited && currentCredits < requiredCredits) {
       setShowInsufficientModal(true);
@@ -704,7 +704,7 @@ export const AITab: React.FC<AITabProps> = ({
             <Coins className="w-4 h-4 text-cyan-400" />
             <span className="text-slate-400">Credits Left:</span>
             <span className="font-extrabold text-cyan-300">
-              {isUnlimitedUser(user?.email) ? 'Unlimited (∞)' : (user?.credits ?? 50)}
+              {isUnlimitedUser(user?.email) ? 'Unlimited (∞)' : (user?.credits ?? 0)}
             </span>
             <button
               onClick={() => {
@@ -1242,7 +1242,7 @@ export const AITab: React.FC<AITabProps> = ({
           if (onOpenPaywall) onOpenPaywall();
         }}
         requiredCredits={requiredCreditsForCheck}
-        currentCredits={user?.credits ?? 50}
+        currentCredits={user?.credits ?? 0}
       />
     </div>
   );

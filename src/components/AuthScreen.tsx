@@ -134,7 +134,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
           avatarUrl: fbUser.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=250&q=80',
           lastSynced: new Date().toISOString(),
           uid: fbUser.uid,
-          credits: isJeremy ? 999999 : 50,
+          credits: isJeremy ? 999999 : 0,
         };
         await syncUserProfileToFirestore(fbUser.uid, profile);
       } else {
@@ -142,7 +142,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
         if (profile.email?.toLowerCase() === 'jeremy.urpman@gocsps.com') {
           profile.credits = 999999;
         } else if (profile.credits === undefined) {
-          profile.credits = 50;
+          profile.credits = 0;
         }
       }
       onLoginSuccess(profile);
@@ -153,33 +153,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
     }
   };
 
-  const handleDemoLogin = () => {
-    const demoEmail = 'jeremy.urpman@gocsps.com';
-    let demoUser: UserType = {
-      email: demoEmail,
-      name: 'Jeremy Urpman',
-      role: 'Lead Safety Inspector',
-      company: 'Apex Industrial Safety',
-      subscribed: true,
-      plan: 'Pro Safety Pass',
-      subscriptionExpires: '2027-08-15T00:00:00.000Z',
-      avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=250&q=80',
-      lastSynced: new Date().toISOString(),
-      credits: 999999,
-    };
 
-    const savedProfileStr = localStorage.getItem(`gocsps_profile_${demoEmail}`);
-    if (savedProfileStr) {
-      try {
-        const parsed = JSON.parse(savedProfileStr);
-        demoUser = { ...demoUser, ...parsed, credits: 999999 };
-      } catch (e) {
-        console.warn('Error parsing saved demo profile:', e);
-      }
-    }
-
-    onLoginSuccess(demoUser);
-  };
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col justify-center items-center p-4 sm:p-6 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-cyan-900/30 via-slate-950 to-slate-950">
@@ -378,19 +352,6 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
             )}
           </button>
         </form>
-
-        {/* Quick Demo Bypass */}
-        <div className="mt-5 pt-4 border-t border-slate-800 text-center">
-          <p className="text-[11px] text-slate-400 mb-2">Want to jump straight in as a active user?</p>
-          <button
-            type="button"
-            onClick={handleDemoLogin}
-            className="w-full py-2 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-cyan-500/30 text-xs font-semibold transition-all flex items-center justify-center gap-2"
-          >
-            <Glasses className="w-4 h-4 text-cyan-400" />
-            Instant Demo Sign-In (Alex Rivera - Pro Pass)
-          </button>
-        </div>
       </div>
 
       <ForgotPasswordModal

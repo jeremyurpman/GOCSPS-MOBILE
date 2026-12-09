@@ -3,6 +3,8 @@ import {
   getAuth, 
   GoogleAuthProvider, 
   signInWithPopup, 
+  signInWithRedirect,
+  getRedirectResult,
   signOut, 
   onAuthStateChanged,
   sendPasswordResetEmail,
@@ -47,8 +49,28 @@ export async function testConnection(): Promise<boolean> {
 }
 
 export async function signInWithGoogle(): Promise<FirebaseUser> {
-  const result = await signInWithPopup(auth, googleProvider);
-  return result.user;
+  try {
+    const redirectRes = await getRedirectResult(auth);
+    if (redirectRes?.user) {
+      return redirectRes.user;
+    }
+    const result = await signInWithPopup(auth, googleProvider);
+    return result.user;
+  } catch (error: any) {
+    if (
+      error.code === 'auth/popup-blocked' ||
+      error.code === 'auth/popup-closed-by-user' ||
+      error.code === 'auth/cancelled-popup-request' ||
+      error.code === 'auth/unauthorized-domain'
+    ) {
+      await signInWithRedirect(auth, googleProvider);
+      const redirectResult = await getRedirectResult(auth);
+      if (redirectResult?.user) {
+        return redirectResult.user;
+      }
+    }
+    throw error;
+  }
 }
 
 export async function logoutFirebase(): Promise<void> {

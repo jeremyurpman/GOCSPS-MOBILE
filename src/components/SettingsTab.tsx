@@ -313,7 +313,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
                 </span>
               </div>
               <p className="text-[11px] text-slate-400">
-                Full access to Gemini AI Hazard Inspector, AR Glasses 5.8GHz stream, and personal cloud vault.
+                Full access to Argus AI Hazard Inspector, AR Glasses 5.8GHz stream, and personal cloud vault.
               </p>
               {user.subscriptionExpires && (
                 <div className="text-[10px] text-slate-400 pt-1 border-t border-slate-800">
@@ -560,28 +560,10 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
             <div>
               <label className="block text-[11px] font-medium text-slate-300 mb-1">Mobile Frame Simulation</label>
-              <div className="grid grid-cols-3 gap-2">
-                <button
-                  onClick={() => onSetFrameMode('ios')}
-                  className={`py-1.5 rounded-lg border text-xs font-semibold transition-all ${
-                    frameMode === 'ios' ? 'bg-cyan-600 text-white border-cyan-500' : 'bg-slate-950 text-slate-400 border-slate-800'
-                  }`}
-                >
-                  iPhone (iOS)
-                </button>
-                <button
-                  onClick={() => onSetFrameMode('android')}
-                  className={`py-1.5 rounded-lg border text-xs font-semibold transition-all ${
-                    frameMode === 'android' ? 'bg-emerald-600 text-white border-emerald-500' : 'bg-slate-950 text-slate-400 border-slate-800'
-                  }`}
-                >
-                  Android
-                </button>
+              <div className="grid grid-cols-1 gap-2">
                 <button
                   onClick={() => onSetFrameMode('responsive')}
-                  className={`py-1.5 rounded-lg border text-xs font-semibold transition-all ${
-                    frameMode === 'responsive' ? 'bg-slate-700 text-white border-slate-600' : 'bg-slate-950 text-slate-400 border-slate-800'
-                  }`}
+                  className="py-1.5 rounded-lg border text-xs font-semibold transition-all bg-slate-700 text-white border-slate-600"
                 >
                   Fluid
                 </button>

@@ -386,7 +386,7 @@ export default function App() {
   const handleUpdateCredits = (addedCredits: number) => {
     setUser((prev) => {
       if (!prev) return null;
-      const current = prev.credits ?? 50;
+      const current = prev.credits ?? 0;
       const updated = { ...prev, credits: current + addedCredits };
       if (updated.email) {
         const profileKey = `gocsps_profile_${updated.email.toLowerCase()}`;
@@ -402,7 +402,7 @@ export default function App() {
     setUser((prev) => {
       if (!prev) return null;
       if (isUnlimitedUser(prev.email)) return prev;
-      const current = prev.credits ?? 50;
+      const current = prev.credits ?? 0;
       const updated = { ...prev, credits: Math.max(0, current - amount) };
       if (updated.email) {
         const profileKey = `gocsps_profile_${updated.email.toLowerCase()}`;
