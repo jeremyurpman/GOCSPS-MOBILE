@@ -16,6 +16,13 @@ import {
 } from './data/initialData';
 import { sanitizeGalleryList, mergeGalleries } from './utils/galleryUtils';
 import { hydrateGalleryVideos, deleteVideoBlob } from './utils/mediaStorage';
+import { 
+  saveGalleryItemToCloud, 
+  deleteGalleryItemFromCloud, 
+  syncUserProfileToFirestore, 
+  loadGalleryFromCloud 
+} from './services/firebaseClient';
+import { isUnlimitedUser } from './utils/creditUtils';
 import { AuthScreen } from './components/AuthScreen';
 import { HeaderBar } from './components/HeaderBar';
 import { HomeTab } from './components/HomeTab';
@@ -28,6 +35,7 @@ import { PaywallModal } from './components/PaywallModal';
 import { MobileDeviceFrame } from './components/MobileDeviceFrame';
 import { GlassesNotConnectedModal } from './components/GlassesNotConnectedModal';
 import { BluetoothScannerModal } from './components/BluetoothScannerModal';
+import { TutorialModal } from './components/TutorialModal';
 
 export default function App() {
   // Authentication State
@@ -63,6 +71,7 @@ export default function App() {
 
   // Subscription Paywall Modal State
   const [isPaywallOpen, setIsPaywallOpen] = useState<boolean>(false);
+  const [isTutorialOpen, setIsTutorialOpen] = useState<boolean>(false);
 
   // Gallery & Media Vault - isolated per logged in account
   const [gallery, setGallery] = useState<GalleryItem[]>(() => {
@@ -244,6 +253,10 @@ export default function App() {
           console.warn('Error saving profile to localStorage:', e);
         }
 
+        if (updated.uid) {
+          syncUserProfileToFirestore(updated.uid, updated);
+        }
+
         // Auto-sync profile changes with backend
         fetch('/api/user/sync', {
           method: 'POST',
@@ -278,6 +291,24 @@ export default function App() {
     }
 
     setUser(finalUser);
+
+    if (finalUser?.email) {
+      const tutorialKey = `gocsps_tutorial_shown_${finalUser.email.toLowerCase()}`;
+      const hasShown = localStorage.getItem(tutorialKey);
+      if (!hasShown) {
+        setIsTutorialOpen(true);
+        localStorage.setItem(tutorialKey, 'true');
+      }
+    }
+
+    if (finalUser?.uid) {
+      syncUserProfileToFirestore(finalUser.uid, finalUser);
+      loadGalleryFromCloud(finalUser.uid).then((cloudItems) => {
+        if (cloudItems && cloudItems.length > 0) {
+          setGallery((prev) => mergeGalleries(sanitizeGalleryList(cloudItems), prev));
+        }
+      }).catch(err => console.warn('Cloud gallery load error:', err));
+    }
 
     // Sync user profile to backend server
     if (finalUser?.email) {
@@ -327,15 +358,59 @@ export default function App() {
   };
 
   // Gallery Handlers
-  const handleAddGalleryItem = (newItem: GalleryItem) => {
+  const handleAddGalleryItem = async (newItem: GalleryItem) => {
     setGallery((prev) => [newItem, ...prev]);
     showToast(`Added "${newItem.title}" to Gallery`);
+    if (user?.uid) {
+      try {
+        await saveGalleryItemToCloud(user.uid, newItem);
+      } catch (e) {
+        console.warn('Error saving gallery item to cloud:', e);
+      }
+    }
   };
 
-  const handleDeleteGalleryItem = (id: string) => {
+  const handleDeleteGalleryItem = async (id: string) => {
     deleteVideoBlob(id);
     setGallery((prev) => prev.filter((i) => i.id !== id));
     showToast('Item deleted from gallery.');
+    if (user?.uid) {
+      try {
+        await deleteGalleryItemFromCloud(user.uid, id);
+      } catch (e) {
+        console.warn('Error deleting gallery item from cloud:', e);
+      }
+    }
+  };
+
+  const handleUpdateCredits = (addedCredits: number) => {
+    setUser((prev) => {
+      if (!prev) return null;
+      const current = prev.credits ?? 50;
+      const updated = { ...prev, credits: current + addedCredits };
+      if (updated.email) {
+        const profileKey = `gocsps_profile_${updated.email.toLowerCase()}`;
+        try { localStorage.setItem(profileKey, JSON.stringify(updated)); } catch (e) {}
+        if (updated.uid) syncUserProfileToFirestore(updated.uid, updated);
+      }
+      return updated;
+    });
+    showToast(`Successfully added ${addedCredits} AI Credits!`);
+  };
+
+  const handleDeductCredits = (amount: number) => {
+    setUser((prev) => {
+      if (!prev) return null;
+      if (isUnlimitedUser(prev.email)) return prev;
+      const current = prev.credits ?? 50;
+      const updated = { ...prev, credits: Math.max(0, current - amount) };
+      if (updated.email) {
+        const profileKey = `gocsps_profile_${updated.email.toLowerCase()}`;
+        try { localStorage.setItem(profileKey, JSON.stringify(updated)); } catch (e) {}
+        if (updated.uid) syncUserProfileToFirestore(updated.uid, updated);
+      }
+      return updated;
+    });
   };
 
   // Helper check if AR Glasses are connected
@@ -522,6 +597,7 @@ export default function App() {
               onExportToGallery={handleAddGalleryItem}
               onNavigateTab={setActiveTab}
               onOpenPaywall={() => setIsPaywallOpen(true)}
+              onDeductCredits={handleDeductCredits}
             />
           )}
 
@@ -576,12 +652,19 @@ export default function App() {
           onSelectDevice={handleSelectBleDevice}
         />
 
-        {/* Subscription Paywall Modal */}
+        {/* Credit Refill Modal */}
         <PaywallModal
           isOpen={isPaywallOpen}
           onClose={() => setIsPaywallOpen(false)}
           user={user}
-          onUpdateSubscription={handleUpdateSubscription}
+          onUpdateCredits={handleUpdateCredits}
+        />
+
+        {/* Onboarding Tutorial Modal */}
+        <TutorialModal
+          isOpen={isTutorialOpen}
+          onClose={() => setIsTutorialOpen(false)}
+          userName={user?.name}
         />
       </div>
     </MobileDeviceFrame>

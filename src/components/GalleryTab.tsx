@@ -92,16 +92,18 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
   const [isExportingAll, setIsExportingAll] = useState<boolean>(false);
 
   const filteredItems = gallery.filter((item) => {
+    const itemUrl = item.url || '';
+    const itemTags = Array.isArray(item.tags) ? item.tags : [];
     let matchesFilter = true;
     if (activeFilter === 'video') {
-      matchesFilter = item.type === 'video' || item.url.includes('.mp4') || item.url.includes('video');
+      matchesFilter = item.type === 'video' || itemUrl.includes('.mp4') || itemUrl.includes('video');
     } else if (activeFilter !== 'all') {
       matchesFilter = item.source === activeFilter;
     }
 
     const matchesSearch =
-      item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.tags.some((t) => t.toLowerCase().includes(searchQuery.toLowerCase()));
+      (item.title || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      itemTags.some((t) => t.toLowerCase().includes(searchQuery.toLowerCase()));
     return matchesFilter && matchesSearch;
   });
 
@@ -240,7 +242,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
             }`}
           >
             <Video className="w-3.5 h-3.5 text-cyan-300" />
-            Videos ({gallery.filter((g) => g.type === 'video' || g.url.includes('.mp4') || g.url.includes('video')).length})
+            Videos ({gallery.filter((g) => g.type === 'video' || (g.url || '').includes('.mp4') || (g.url || '').includes('video')).length})
           </button>
           <button
             onClick={() => setActiveFilter('upload')}
@@ -295,13 +297,15 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
           {filteredItems.map((item) => {
+            const itemUrl = item.url || '';
+            const itemTags = Array.isArray(item.tags) ? item.tags : [];
             const isVid =
               item.type === 'video' ||
-              item.tags.some((t) => t.toLowerCase().includes('video')) ||
-              item.url.includes('.mp4') ||
-              item.url.includes('video') ||
-              item.url.startsWith('data:video') ||
-              item.url.startsWith('blob:');
+              itemTags.some((t) => t.toLowerCase().includes('video')) ||
+              itemUrl.includes('.mp4') ||
+              itemUrl.includes('video') ||
+              itemUrl.startsWith('data:video') ||
+              itemUrl.startsWith('blob:');
 
             return (
               <div
@@ -314,13 +318,17 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                     <div className="relative w-full h-full">
                       <video
                         src={item.url}
+                        poster={item.thumbnailUrl || undefined}
                         muted
                         loop
                         autoPlay
                         playsInline
                         onError={(e) => {
                           const target = e.currentTarget as HTMLVideoElement;
-                          target.src = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
+                          if (!target.dataset.fallbackApplied) {
+                            target.dataset.fallbackApplied = '1';
+                            target.src = SAFE_VIDEO_URL;
+                          }
                         }}
                         className="w-full h-full object-cover pointer-events-none"
                       />
@@ -332,11 +340,14 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                     </div>
                   ) : (
                     <img
-                      src={item.url}
+                      src={item.url || SAFE_PHOTO_URL}
                       alt={item.title}
                       onError={(e) => {
                         const target = e.currentTarget as HTMLImageElement;
-                        target.src = SAFE_PHOTO_URL;
+                        if (!target.dataset.fallbackApplied) {
+                          target.dataset.fallbackApplied = '1';
+                          target.src = SAFE_PHOTO_URL;
+                        }
                       }}
                       className="w-full h-full object-cover group-hover:scale-105 transition-all duration-300"
                     />
@@ -494,32 +505,39 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
             <div className="p-4 overflow-y-auto space-y-4 flex-1">
               <div className="relative rounded-xl overflow-hidden bg-slate-950 border border-slate-800 aspect-video flex items-center justify-center group">
                 {selectedItem.type === 'video' ||
-                selectedItem.tags.some((t) => t.toLowerCase().includes('video')) ||
-                selectedItem.url.includes('.mp4') ||
-                selectedItem.url.includes('video') ||
-                selectedItem.url.startsWith('data:video') ||
-                selectedItem.url.startsWith('blob:') ? (
+                (selectedItem.tags || []).some((t) => t.toLowerCase().includes('video')) ||
+                (selectedItem.url || '').includes('.mp4') ||
+                (selectedItem.url || '').includes('video') ||
+                (selectedItem.url || '').startsWith('data:video') ||
+                (selectedItem.url || '').startsWith('blob:') ? (
                   <video
                     ref={videoRef}
                     key={selectedItem.id}
                     src={selectedItem.url}
+                    poster={selectedItem.thumbnailUrl || undefined}
                     controls
                     autoPlay
                     loop
                     playsInline
                     onError={(e) => {
                       const target = e.currentTarget as HTMLVideoElement;
-                      target.src = 'https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ForBiggerBlazes.mp4';
+                      if (!target.dataset.fallbackApplied) {
+                        target.dataset.fallbackApplied = '1';
+                        target.src = SAFE_VIDEO_URL;
+                      }
                     }}
                     className="w-full h-full object-contain bg-black"
                   />
                 ) : (
                   <img 
-                    src={selectedItem.url} 
+                    src={selectedItem.url || SAFE_PHOTO_URL} 
                     alt={selectedItem.title} 
                     onError={(e) => {
                       const target = e.currentTarget as HTMLImageElement;
-                      target.src = SAFE_PHOTO_URL;
+                      if (!target.dataset.fallbackApplied) {
+                        target.dataset.fallbackApplied = '1';
+                        target.src = SAFE_PHOTO_URL;
+                      }
                     }}
                     className="w-full h-full object-contain" 
                   />
@@ -535,8 +553,8 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
               </div>
 
               {/* Infraction Timeline Bar if Video has hazards */}
-              {(selectedItem.type === 'video' || selectedItem.tags.some((t) => t.toLowerCase().includes('video'))) &&
-                selectedItem.analysisData?.detectedHazards && (
+              {(selectedItem.type === 'video' || (selectedItem.tags || []).some((t) => t.toLowerCase().includes('video'))) &&
+                (selectedItem.analysisData?.detectedHazards?.length || 0) > 0 && (
                   <div className="bg-slate-950 p-2.5 rounded-xl border border-slate-800 space-y-1.5">
                     <div className="flex items-center justify-between text-[11px] text-slate-400 font-bold uppercase">
                       <span className="flex items-center gap-1 text-cyan-400">
@@ -545,7 +563,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                       <span className="text-[10px] text-slate-500">Click marker to seek video</span>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      {selectedItem.analysisData.detectedHazards.map((h, i) => {
+                      {(selectedItem.analysisData?.detectedHazards || []).map((h, i) => {
                         const sec = h.timestampSeconds ?? parseTimestampToSeconds(h.timestamp);
                         const timeLabel = h.timestamp || formatSecondsToMMSS(sec);
                         return (
@@ -569,8 +587,6 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                 )}
 
               {/* AI Safety Breakdown Details if present */}
-
-              {/* AI Safety Breakdown Details if present */}
               {selectedItem.analysisData ? (
                 <div className="space-y-3 bg-slate-950 p-4 rounded-xl border border-slate-800">
                   <div className="flex items-center justify-between border-b border-slate-800 pb-2">
@@ -579,16 +595,16 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                       AI Safety Inspector Findings
                     </h4>
                     <span className="text-xs font-extrabold text-emerald-400">
-                      Score: {selectedItem.analysisData.safetyScore}% ({selectedItem.analysisData.riskLevel})
+                      Score: {selectedItem.analysisData.safetyScore ?? 0}% ({selectedItem.analysisData.riskLevel || 'MODERATE'})
                     </span>
                   </div>
 
-                  <p className="text-xs text-slate-300">{selectedItem.analysisData.summary}</p>
+                  <p className="text-xs text-slate-300">{selectedItem.analysisData.summary || ''}</p>
 
                   {/* Hazards List */}
                   <div className="space-y-1.5 pt-1">
                     <span className="text-[11px] font-bold text-slate-400 uppercase">Hazards & OSHA Violations</span>
-                    {selectedItem.analysisData.detectedHazards.map((h, idx) => (
+                    {(selectedItem.analysisData.detectedHazards || []).map((h, idx) => (
                       <div key={idx} className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 text-xs space-y-1.5">
                         <div className="flex justify-between font-bold text-amber-300">
                           <span>{h.title}</span>
@@ -596,7 +612,7 @@ export const GalleryTab: React.FC<GalleryTabProps> = ({
                         </div>
                         <p className="text-[11px] text-slate-300">{h.description}</p>
                         
-                        {(selectedItem.type === 'video' || selectedItem.tags.some((t) => t.toLowerCase().includes('video'))) && (
+                        {(selectedItem.type === 'video' || (selectedItem.tags || []).some((t) => t.toLowerCase().includes('video'))) && (
                           <div className="flex flex-wrap items-center gap-2">
                             {h.frameImageUrl && (
                               <button

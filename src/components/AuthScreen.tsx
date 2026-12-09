@@ -19,6 +19,8 @@ import { User as UserType } from '../types';
 import { SUBSCRIPTION_PLANS } from '../data/initialData';
 import { Logo } from './Logo';
 import { processPaywallCheckout } from '../services/stripeService';
+import { signInWithGoogle, loadUserProfileFromFirestore, syncUserProfileToFirestore } from '../services/firebaseClient';
+import { ForgotPasswordModal } from './ForgotPasswordModal';
 
 interface AuthScreenProps {
   onLoginSuccess: (user: UserType) => void;
@@ -43,6 +45,7 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
 
   const [loading, setLoading] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
+  const [isForgotPasswordOpen, setIsForgotPasswordOpen] = useState<boolean>(false);
 
   const selectedPlan = SUBSCRIPTION_PLANS.find(p => p.id === selectedPlanId) || SUBSCRIPTION_PLANS[0];
   const computedPrice = billingCycle === 'year' ? Math.round(selectedPlan.price * 0.8) : selectedPlan.price;
@@ -109,11 +112,52 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
     }
   };
 
+  const handleGoogleLogin = async () => {
+    setErrorMsg('');
+    setLoading(true);
+    try {
+      const fbUser = await signInWithGoogle();
+      const userEmail = fbUser.email || 'user@gocsps.com';
+      const userName = fbUser.displayName || 'GoCSPS User';
+      
+      let profile = await loadUserProfileFromFirestore(fbUser.uid);
+      if (!profile) {
+        const isJeremy = userEmail.toLowerCase() === 'jeremy.urpman@gocsps.com';
+        profile = {
+          email: userEmail,
+          name: userName,
+          role: 'Safety Inspector',
+          company: 'GoCSPS Enterprise',
+          subscribed: true,
+          plan: 'Pro Safety Pass',
+          subscriptionExpires: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString(),
+          avatarUrl: fbUser.photoURL || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=250&q=80',
+          lastSynced: new Date().toISOString(),
+          uid: fbUser.uid,
+          credits: isJeremy ? 999999 : 50,
+        };
+        await syncUserProfileToFirestore(fbUser.uid, profile);
+      } else {
+        profile.uid = fbUser.uid;
+        if (profile.email?.toLowerCase() === 'jeremy.urpman@gocsps.com') {
+          profile.credits = 999999;
+        } else if (profile.credits === undefined) {
+          profile.credits = 50;
+        }
+      }
+      onLoginSuccess(profile);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Google sign-in failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleDemoLogin = () => {
-    const demoEmail = 'alex.rivera@gocsps.com';
+    const demoEmail = 'jeremy.urpman@gocsps.com';
     let demoUser: UserType = {
       email: demoEmail,
-      name: 'Alex Rivera',
+      name: 'Jeremy Urpman',
       role: 'Lead Safety Inspector',
       company: 'Apex Industrial Safety',
       subscribed: true,
@@ -121,13 +165,14 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
       subscriptionExpires: '2027-08-15T00:00:00.000Z',
       avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=250&q=80',
       lastSynced: new Date().toISOString(),
+      credits: 999999,
     };
 
     const savedProfileStr = localStorage.getItem(`gocsps_profile_${demoEmail}`);
     if (savedProfileStr) {
       try {
         const parsed = JSON.parse(savedProfileStr);
-        demoUser = { ...demoUser, ...parsed };
+        demoUser = { ...demoUser, ...parsed, credits: 999999 };
       } catch (e) {
         console.warn('Error parsing saved demo profile:', e);
       }
@@ -181,6 +226,29 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
             <span>{errorMsg}</span>
           </div>
         )}
+
+        {/* Google Firebase Sign-In Button */}
+        <div className="mb-5">
+          <button
+            type="button"
+            onClick={handleGoogleLogin}
+            disabled={loading}
+            className="w-full py-3 px-4 rounded-xl font-semibold text-xs sm:text-sm bg-white hover:bg-slate-100 text-slate-900 shadow-md transition-all flex items-center justify-center gap-3 cursor-pointer border border-slate-300"
+          >
+            <svg className="w-4 h-4" viewBox="0 0 24 24">
+              <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+              <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+              <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
+              <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
+            </svg>
+            <span>Continue with Google (Firebase Cloud Sync)</span>
+          </button>
+          <div className="relative flex py-3 items-center">
+            <div className="flex-grow border-t border-slate-800"></div>
+            <span className="flex-shrink mx-4 text-slate-500 text-[10px] uppercase tracking-wider">or email password</span>
+            <div className="flex-grow border-t border-slate-800"></div>
+          </div>
+        </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
           {/* Account Credentials */}
@@ -259,6 +327,19 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
               </div>
             </div>
 
+            {!isSignup && (
+              <div className="flex items-center justify-between text-xs pt-1">
+                <span className="text-slate-400">Forgot your password?</span>
+                <button
+                  type="button"
+                  onClick={() => setIsForgotPasswordOpen(true)}
+                  className="text-cyan-400 hover:text-cyan-300 font-semibold underline cursor-pointer"
+                >
+                  Send Reset Link to Email
+                </button>
+              </div>
+            )}
+
             {isSignup && (
               <div>
                 <label className="block text-[11px] font-medium text-slate-300 mb-1">Company / Facility</label>
@@ -311,6 +392,13 @@ export const AuthScreen: React.FC<AuthScreenProps> = ({ onLoginSuccess }) => {
           </button>
         </div>
       </div>
+
+      <ForgotPasswordModal
+        isOpen={isForgotPasswordOpen}
+        onClose={() => setIsForgotPasswordOpen(false)}
+        initialEmail={email}
+      />
     </div>
   );
 };
+

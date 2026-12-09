@@ -67,15 +67,6 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
 
   // Sound & Push Notification Test State
   const [activePlayingSound, setActivePlayingSound] = useState<string | null>(null);
-  const [geminiKeys, setGeminiKeys] = useState<string>(() => localStorage.getItem('gocsps_gemini_api_key') || '');
-  const [apiKeySaved, setApiKeySaved] = useState<boolean>(false);
-
-  const handleSaveApiKey = (e: React.FormEvent) => {
-    e.preventDefault();
-    localStorage.setItem('gocsps_gemini_api_key', geminiKeys.trim());
-    setApiKeySaved(true);
-    setTimeout(() => setApiKeySaved(false), 2500);
-  };
   const [pushBanner, setPushBanner] = useState<{
     show: boolean;
     title: string;
@@ -599,42 +590,7 @@ export const SettingsTab: React.FC<SettingsTabProps> = ({
           </div>
         </div>
 
-        {/* 5. Gemini API Key Auto-Rotation / Custom Keys */}
-        <div className="bg-slate-900 p-4 sm:p-5 rounded-2xl border border-slate-800 space-y-4 md:col-span-2">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-cyan-400 flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4" />
-            Gemini API Key Auto-Rotation & Paid / Custom Keys
-          </h3>
-          <p className="text-[11px] text-slate-400 leading-relaxed">
-            To prevent Free Tier daily rate limits (20 requests/day on Gemini 4 Hydrogen), you can enter one or more API keys (comma-separated). The system automatically rotates keys upon quota exhaustion so your inspections run continuously 100% of the time.
-          </p>
-          <form onSubmit={handleSaveApiKey} className="space-y-3">
-            <div>
-              <label className="block text-[11px] font-medium text-slate-300 mb-1">Custom Gemini API Key(s)</label>
-              <div className="flex gap-2">
-                <input
-                  type="password"
-                  value={geminiKeys}
-                  onChange={(e) => setGeminiKeys(e.target.value)}
-                  placeholder="AIzaSy... (or comma-separated keys for auto-rotation)"
-                  className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500 font-mono"
-                />
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-xl bg-cyan-600 hover:bg-cyan-500 text-white font-bold text-xs flex items-center gap-1.5 shrink-0 transition-all"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  {apiKeySaved ? 'Saved!' : 'Save Keys'}
-                </button>
-              </div>
-            </div>
-            {apiKeySaved && (
-              <p className="text-[11px] text-emerald-400 font-medium flex items-center gap-1">
-                <CheckCircle2 className="w-3.5 h-3.5" /> API keys saved successfully and ready for auto-rotation!
-              </p>
-            )}
-          </form>
-        </div>
+
       </div>
 
       {/* Account Logout Action */}

@@ -113,49 +113,51 @@ export const downloadPdfReport = (item: GalleryItem, user?: User | null) => {
   doc.text('KEY BREAKDOWN OF HAZARDS & OSHA VIOLATIONS', 14, y);
   y += 6;
 
-  const hazards = analysis?.detectedHazards || [
-    {
-      title: 'Ungrounded Electrical Cable in Wet Work Zone',
-      severity: 'CRITICAL',
-      category: 'Electrical',
-      description: 'Temporary distribution cord sitting in standing puddle without GFCI protection.',
-      correctiveAction: 'Elevate power cables above grade and verify GFCI circuit breaker function.',
-      oshaReference: 'OSHA 1926.404(b)(1)',
-    },
-  ];
+  const hazards = Array.isArray(analysis?.detectedHazards) ? analysis.detectedHazards : [];
 
   hazards.forEach((hazard, idx) => {
-    if (y > 250) {
+    const titleStr = String(hazard?.title || 'Safety Observation');
+    const sevStr = String(hazard?.severity || 'WARNING');
+    const catStr = String(hazard?.category || 'General');
+    const refStr = String(hazard?.oshaReference || 'OSHA 1910/1926');
+    const actionStr = String(hazard?.correctiveAction || 'Verify and remediate onsite.');
+
+    const titleLines = doc.splitTextToSize(`${idx + 1}. ${titleStr}`, 170);
+    const actionLines = doc.splitTextToSize(`Corrective Action: ${actionStr}`, 170);
+    const cardHeight = Math.max(24, 14 + titleLines.length * 4 + actionLines.length * 4);
+
+    if (y + cardHeight > 275) {
       doc.addPage();
       y = 20;
     }
 
     doc.setFillColor(241, 245, 249);
     doc.setDrawColor(203, 213, 225);
-    doc.roundedRect(14, y, 182, 24, 2, 2, 'FD');
+    doc.roundedRect(14, y, 182, cardHeight, 2, 2, 'FD');
 
     // Severity indicator
-    if (hazard.severity === 'CRITICAL') {
+    if (sevStr === 'CRITICAL') {
       doc.setFillColor(239, 68, 68);
     } else {
       doc.setFillColor(245, 158, 11);
     }
-    doc.rect(14, y, 4, 24, 'F');
+    doc.rect(14, y, 4, cardHeight, 'F');
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9);
     doc.setTextColor(15, 23, 42);
-    doc.text(`${idx + 1}. ${hazard.title}`, 22, y + 6);
+    doc.text(titleLines, 22, y + 6);
 
+    const metaY = y + 6 + titleLines.length * 4;
     doc.setFontSize(8);
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(71, 85, 105);
-    doc.text(`Severity: ${hazard.severity} | Category: ${hazard.category || 'General'} | Ref: ${hazard.oshaReference || 'OSHA 1910/1926'}`, 22, y + 11);
+    doc.text(`Severity: ${sevStr} | Category: ${catStr} | Ref: ${refStr}`, 22, metaY);
 
     doc.setTextColor(15, 23, 42);
-    doc.text(`Corrective Action: ${hazard.correctiveAction}`, 22, y + 17);
+    doc.text(actionLines, 22, metaY + 5);
 
-    y += 28;
+    y += cardHeight + 4;
   });
 
   y += 4;
@@ -172,12 +174,15 @@ export const downloadPdfReport = (item: GalleryItem, user?: User | null) => {
   doc.text('PPE COMPLIANCE AUDIT CHECKLIST', 14, y);
   y += 6;
 
-  const ppeItems = analysis?.ppeChecklist || [
-    { item: 'Hard Hat', status: 'PASSED', notes: 'Type 1 Class E helmet equipped.' },
-    { item: 'Safety Glasses', status: 'MISSING', notes: 'Standard prescription glasses are non-rated.' },
-    { item: 'High-Vis Vest', status: 'PASSED', notes: 'Class 2 reflective vest visible.' },
-    { item: 'Steel-Toe Boots', status: 'PASSED', notes: 'EH rated work boots in place.' },
-  ];
+  const ppeItems = Array.isArray(analysis?.ppeChecklist) ? analysis.ppeChecklist : [];
+
+  if (ppeItems.length === 0) {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text('No separate PPE checklist entries provided for this inspection.', 14, y + 4);
+    y += 10;
+  }
 
   ppeItems.forEach((ppe) => {
     if (y > 265) {
@@ -191,19 +196,19 @@ export const downloadPdfReport = (item: GalleryItem, user?: User | null) => {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(8.5);
     doc.setTextColor(15, 23, 42);
-    doc.text(`• ${ppe.item}:`, 18, y + 5.5);
+    doc.text(`• ${String(ppe?.item || 'PPE')}:`, 18, y + 5.5);
 
     doc.setFont('helvetica', 'normal');
     doc.setTextColor(71, 85, 105);
-    doc.text(`${ppe.notes}`, 65, y + 5.5);
+    doc.text(`${String(ppe?.notes || '')}`, 65, y + 5.5);
 
-    if (ppe.status === 'PASSED') {
+    if (ppe?.status === 'PASSED') {
       doc.setTextColor(16, 185, 129);
     } else {
       doc.setTextColor(239, 68, 68);
     }
     doc.setFont('helvetica', 'bold');
-    doc.text(ppe.status, 175, y + 5.5, { align: 'right' });
+    doc.text(String(ppe?.status || 'CHECK'), 175, y + 5.5, { align: 'right' });
 
     y += 9;
   });

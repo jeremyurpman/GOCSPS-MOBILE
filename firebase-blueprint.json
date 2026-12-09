@@ -1,0 +1,45 @@
+{
+  "entities": {
+    "User": {
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 255 },
+        "name": { "type": "string", "maxLength": 100 },
+        "isSubscribed": { "type": "boolean" },
+        "subscriptionTier": { "type": "string", "maxLength": 50 },
+        "updatedAt": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["email"]
+    },
+    "GalleryItem": {
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "type": { "type": "string", "maxLength": 20 },
+        "url": { "type": "string", "maxLength": 2000 },
+        "thumbnailUrl": { "type": "string", "maxLength": 2000 },
+        "timestamp": { "type": "string", "maxLength": 50 },
+        "title": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "tags": { "type": "array" },
+        "auditResult": { "type": "object" },
+        "userId": { "type": "string", "maxLength": 255 }
+      },
+      "required": ["id", "type", "url", "userId"]
+    }
+  },
+  "firestore": {
+    "paths": {
+      "users/{userId}": {
+        "schema": "User",
+        "read": "request.auth != null && request.auth.uid == userId",
+        "write": "request.auth != null && request.auth.uid == userId"
+      },
+      "users/{userId}/gallery/{itemId}": {
+        "schema": "GalleryItem",
+        "read": "request.auth != null && request.auth.uid == userId",
+        "write": "request.auth != null && request.auth.uid == userId"
+      }
+    }
+  }
+}

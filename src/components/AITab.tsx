@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { 
   Scan, 
   Sparkles, 
@@ -21,13 +21,17 @@ import {
   ArrowRight,
   Play,
   Clock,
-  FileSpreadsheet
+  FileSpreadsheet,
+  X,
+  Coins
 } from 'lucide-react';
 import { AISafetyAnalysis, GalleryItem, RiskLevel, Severity, NavTab, User } from '../types';
 import { downloadPdfReport } from '../utils/pdfGenerator';
 import { exportGalleryToExcel } from '../utils/excelGenerator';
 import { saveVideoBlob, getVideoBlob, setCachedBlobUrl, uploadMediaWithMeta } from '../utils/mediaStorage';
 import { compressImageFile, extractVideoThumbnail, isVideoUrl, populateHazardFrameImages, SAFE_VIDEO_URL, sampleVideoFramesEvenlyClient } from '../utils/galleryUtils';
+import { calculateVideoCreditCost, IMAGE_CREDIT_COST, isUnlimitedUser } from '../utils/creditUtils';
+import { InsufficientCreditsModal } from './InsufficientCreditsModal';
 
 interface AITabProps {
   user?: User | null;
@@ -36,6 +40,7 @@ interface AITabProps {
   onExportToGallery: (newExportItem: GalleryItem) => void;
   onNavigateTab: (tab: NavTab) => void;
   onOpenPaywall?: () => void;
+  onDeductCredits?: (amount: number) => void;
 }
 
 export const AITab: React.FC<AITabProps> = ({
@@ -45,6 +50,7 @@ export const AITab: React.FC<AITabProps> = ({
   onExportToGallery,
   onNavigateTab,
   onOpenPaywall,
+  onDeductCredits,
 }) => {
   const siteContext = 'General Workplace Environment';
   const selectedStandards: string[] = [];
@@ -99,6 +105,13 @@ export const AITab: React.FC<AITabProps> = ({
   const [isAnalyzing, setIsAnalyzing] = useState<boolean>(false);
   const [analysisStage, setAnalysisStage] = useState<string>('');
   const [analysisStatusText, setAnalysisStatusText] = useState<string>('');
+  const [analysisProgress, setAnalysisProgress] = useState<number | null>(null);
+  const [queueMeta, setQueueMeta] = useState<{
+    queuePosition?: number;
+    jobsAhead?: number;
+    activeJobProgress?: number;
+    activeJobMessage?: string;
+  } | null>(null);
   const [analysisResult, setAnalysisResult] = useState<AISafetyAnalysis | null>(
     preSelectedItem?.analysisData || null
   );
@@ -106,11 +119,38 @@ export const AITab: React.FC<AITabProps> = ({
   const [exportedSuccess, setExportedSuccess] = useState<boolean>(false);
   const [isExportingExcel, setIsExportingExcel] = useState<boolean>(false);
   const [isExportingGallery, setIsExportingGallery] = useState<boolean>(false);
+  const [showInsufficientModal, setShowInsufficientModal] = useState<boolean>(false);
+  const [requiredCreditsForCheck, setRequiredCreditsForCheck] = useState<number>(2);
+
+  const ACTIVE_ARGUS_JOB_KEY = 'gocsps_active_argus_job';
+  const pollSessionRef = useRef<number>(0);
+  const isMountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      pollSessionRef.current += 1;
+    };
+  }, []);
+
+  const handleCancelAnalysis = () => {
+    pollSessionRef.current += 1;
+    try { localStorage.removeItem(ACTIVE_ARGUS_JOB_KEY); } catch (err) {}
+    setIsAnalyzing(false);
+    setAnalysisStage('');
+    setAnalysisStatusText('');
+    setAnalysisProgress(null);
+    setQueueMeta(null);
+    setErrorMsg('');
+  };
 
   // Handle local image/video file upload for instant analysis
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    pollSessionRef.current += 1;
+    try { localStorage.removeItem(ACTIVE_ARGUS_JOB_KEY); } catch (err) {}
 
     setMediaTitle(file.name.replace(/\.[^/.]+$/, ''));
     const isVid =
@@ -163,10 +203,214 @@ export const AITab: React.FC<AITabProps> = ({
     mediaTitle.toLowerCase().includes('video') ||
     Boolean(mediaTitle.toLowerCase().match(/\.(mp4|mov|m4v|webm|3gp|mkv|avi)$/));
 
+  const pollAndLoadArgusJob = async (
+    jobId: string,
+    opts: {
+      mediaUrl: string;
+      isVid: boolean;
+      mediaId: string;
+      durationSec?: number;
+      sessionToken: number;
+    }
+  ) => {
+    const isStale = () => !isMountedRef.current || pollSessionRef.current !== opts.sessionToken;
+
+    while (true) {
+      if (isStale()) return;
+      let pollJson: any = null;
+      try {
+        const pollRes = await fetch(`/api/analyze-safety/jobs/${encodeURIComponent(jobId)}`);
+        pollJson = await pollRes.json().catch(() => null);
+        if (!pollRes.ok && (pollRes.status === 401 || pollRes.status === 403)) {
+          throw new Error(pollJson?.error || `Argus AI job check failed (${pollRes.status}).`);
+        }
+      } catch (pollNetErr: any) {
+        if (pollNetErr?.message && pollNetErr.message.includes('Argus AI job check failed')) {
+          throw pollNetErr;
+        }
+        if (!isStale()) {
+          setAnalysisStatusText('Waiting for Argus AI worker response...');
+        }
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        continue;
+      }
+
+      if (isStale()) return;
+
+      if (pollJson) {
+        const pctVal = typeof pollJson.progress === 'number' ? pollJson.progress : null;
+        if (pctVal !== null) {
+          setAnalysisProgress(pctVal);
+        }
+        if (pollJson.status === 'queued') {
+          setQueueMeta({
+            queuePosition: pollJson.queuePosition,
+            jobsAhead: pollJson.jobsAhead,
+            activeJobProgress: pollJson.activeJobProgress,
+            activeJobMessage: pollJson.activeJobMessage,
+          });
+        } else {
+          setQueueMeta(null);
+        }
+
+        if (pollJson.message || pollJson.stage) {
+          const pct = pctVal !== null ? ` (${pctVal}%)` : '';
+          setAnalysisStage(pollJson.status === 'queued' ? 'queued' : (pollJson.stage || 'polling'));
+          setAnalysisStatusText(`${pollJson.message || 'Inspecting media...'}${pct}`);
+        }
+
+        if (pollJson.status === 'completed') {
+          setAnalysisProgress(100);
+          break;
+        }
+        if (pollJson.status === 'failed' || pollJson.status === 'error') {
+          throw new Error(pollJson.error || pollJson.message || 'Argus AI audit job failed.');
+        }
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+
+    if (isStale()) return;
+
+    setQueueMeta(null);
+    setAnalysisStage('fetching');
+    setAnalysisStatusText('Fetching finalized audit report and evidence frames...');
+
+    let data: any = null;
+    let lastResultErr: any = null;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      if (isStale()) return;
+      try {
+        const resultRes = await fetch(`/api/analyze-safety/jobs/${encodeURIComponent(jobId)}/result`);
+        const json = await resultRes.json().catch(() => null);
+        if (resultRes.ok && json?.success && json?.data) {
+          data = json;
+          break;
+        }
+        lastResultErr = new Error(json?.error || `AI Safety Analysis result fetch failed (${resultRes.status}).`);
+        if (resultRes.status === 401 || resultRes.status === 403) break;
+      } catch (e) {
+        lastResultErr = e;
+      }
+      if (attempt < 3) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+    }
+
+    if (isStale()) return;
+    if (!data || !data.success || !data.data) {
+      throw lastResultErr || new Error('AI Safety Analysis result fetch failed.');
+    }
+
+    let resultData: AISafetyAnalysis = {
+      ...data.data,
+      detectedHazards: Array.isArray(data.data.detectedHazards) ? data.data.detectedHazards : [],
+      ppeChecklist: Array.isArray(data.data.ppeChecklist) ? data.data.ppeChecklist : [],
+      positiveObservations: Array.isArray(data.data.positiveObservations) ? data.data.positiveObservations : [],
+      siteContext: data.data.siteContext || siteContext,
+      selectedStandards: data.data.selectedStandards || selectedStandards,
+      selectedFoodStandards: data.data.selectedFoodStandards || selectedFoodStandards,
+      mediaDurationSeconds: data.data.mediaDurationSeconds || opts.durationSec,
+    };
+
+    if (opts.isVid && resultData.detectedHazards.length > 0 && resultData.detectedHazards.some((h) => !h.frameImageUrl)) {
+      const videoBlobForFrames = uploadedVideoFile || (opts.mediaId ? await getVideoBlob(opts.mediaId) : null);
+      const enrichedHazards = await populateHazardFrameImages(resultData.detectedHazards, {
+        mediaUrl: opts.mediaUrl,
+        videoBlob: videoBlobForFrames,
+        itemId: opts.mediaId || `ai-${Date.now()}`,
+      });
+      resultData = { ...resultData, detectedHazards: enrichedHazards };
+    }
+
+    if (isStale()) return;
+    try { localStorage.removeItem(ACTIVE_ARGUS_JOB_KEY); } catch (e) {}
+
+    const hasUnlimited = isUnlimitedUser(user?.email);
+    if (!hasUnlimited && onDeductCredits) {
+      const isVid = opts.isVid;
+      const durationSec = opts.durationSec || 30;
+      const cost = isVid ? calculateVideoCreditCost(durationSec) : IMAGE_CREDIT_COST;
+      onDeductCredits(cost);
+    }
+
+    setAnalysisResult(resultData);
+  };
+
+  useEffect(() => {
+    if (preSelectedItem?.analysisData) return;
+    let savedRaw: string | null = null;
+    try { savedRaw = localStorage.getItem(ACTIVE_ARGUS_JOB_KEY); } catch (e) {}
+    if (!savedRaw) return;
+    try {
+      const saved = JSON.parse(savedRaw);
+      if (!saved?.jobId) return;
+      if (Date.now() - Number(saved.startedAt || 0) > 60 * 60 * 1000) {
+        localStorage.removeItem(ACTIVE_ARGUS_JOB_KEY);
+        return;
+      }
+      if (preSelectedItem?.url && saved.mediaUrl && preSelectedItem.url !== saved.mediaUrl) {
+        return;
+      }
+      const sessionToken = ++pollSessionRef.current;
+      if (saved.mediaUrl) setSelectedMediaUrl(saved.mediaUrl);
+      if (saved.mediaTitle) setMediaTitle(saved.mediaTitle);
+      if (saved.mediaId) setSelectedMediaId(saved.mediaId);
+      setIsAnalyzing(true);
+      setAnalysisStage('polling');
+      setAnalysisStatusText('Resuming active Argus AI inspection...');
+      setErrorMsg('');
+
+      pollAndLoadArgusJob(saved.jobId, {
+        mediaUrl: saved.mediaUrl || selectedMediaUrl,
+        isVid: Boolean(saved.isVid),
+        mediaId: saved.mediaId || '',
+        durationSec: saved.durationSec,
+        sessionToken,
+      })
+        .catch((err: any) => {
+          if (!isMountedRef.current || pollSessionRef.current !== sessionToken) return;
+          try { localStorage.removeItem(ACTIVE_ARGUS_JOB_KEY); } catch (e) {}
+          setErrorMsg(err?.message || 'AI Safety Analysis failed. Please retry.');
+        })
+        .finally(() => {
+          if (!isMountedRef.current || pollSessionRef.current !== sessionToken) return;
+          setIsAnalyzing(false);
+          setAnalysisStage('');
+          setAnalysisStatusText('');
+          setAnalysisProgress(null);
+          setQueueMeta(null);
+        });
+    } catch (e) {}
+  }, []);
+
   const handleRunAnalysis = async () => {
+    if (isAnalyzing || isProcessingVideo) return;
+
+    const isVid = isVideoMedia;
+    const durationSec =
+      isVid && videoRef.current && isFinite(videoRef.current.duration) && videoRef.current.duration > 0
+        ? Number(videoRef.current.duration.toFixed(2))
+        : 30;
+
+    const requiredCredits = isVid ? calculateVideoCreditCost(durationSec) : IMAGE_CREDIT_COST;
+    setRequiredCreditsForCheck(requiredCredits);
+
+    const hasUnlimited = isUnlimitedUser(user?.email);
+    const currentCredits = user?.credits ?? 50;
+
+    if (!hasUnlimited && currentCredits < requiredCredits) {
+      setShowInsufficientModal(true);
+      return;
+    }
+
+    const sessionToken = ++pollSessionRef.current;
     setIsAnalyzing(true);
-    setAnalysisStage('sampling');
-    setAnalysisStatusText('Preparing media frames across full timeline...');
+    setAnalysisStage('submitting');
+    setAnalysisStatusText('Preparing media for Argus AI inspection engine...');
+    setAnalysisProgress(0);
+    setQueueMeta(null);
     setErrorMsg('');
     setExportedSuccess(false);
 
@@ -180,121 +424,107 @@ export const AITab: React.FC<AITabProps> = ({
     }
 
     try {
-
-
       const videoDurationSecFromEl =
         isVideoMedia && videoRef.current && isFinite(videoRef.current.duration) && videoRef.current.duration > 0
           ? Number(videoRef.current.duration.toFixed(2))
           : undefined;
 
       let targetMediaUrl = selectedMediaUrl;
-      const videoBlob = uploadedVideoFile || (selectedMediaId ? await getVideoBlob(selectedMediaId) : null);
+      const isAlreadyOnServer = targetMediaUrl.startsWith('/api/media/');
+      const videoBlob = !isAlreadyOnServer
+        ? (uploadedVideoFile || (selectedMediaId ? await getVideoBlob(selectedMediaId) : null))
+        : null;
 
-      if (videoBlob || selectedMediaUrl.startsWith('blob:')) {
+      if (!isAlreadyOnServer && (videoBlob || targetMediaUrl.startsWith('blob:'))) {
         setAnalysisStatusText('Uploading media to server for inspection...');
-        const fileToUpload = videoBlob || (await (await fetch(selectedMediaUrl)).blob());
+        let fileToUpload: Blob | File | null = videoBlob;
+        if (!fileToUpload) {
+          try {
+            const blobResp = await fetch(targetMediaUrl);
+            if (blobResp.ok) {
+              fileToUpload = await blobResp.blob();
+            }
+          } catch (blobErr) {
+            throw new Error('Could not read selected video from browser memory. Please re-upload the video and try again.');
+          }
+        }
+        if (!fileToUpload) {
+          throw new Error('Could not read selected video from browser memory. Please re-upload the video and try again.');
+        }
         const uploadRes = await uploadMediaWithMeta(fileToUpload, selectedMediaId || `media_${Date.now()}`);
         if (uploadRes?.url) {
           targetMediaUrl = uploadRes.url;
           setSelectedMediaUrl(targetMediaUrl);
+        } else {
+          throw new Error('Failed to upload video to server before sending to Argus AI.');
         }
       }
 
-      let requestBody: Record<string, any> = {
+      const requestBody: Record<string, any> = {
         mimeType,
         imageBase64: targetMediaUrl,
         siteContext,
         selectedStandards,
         selectedFoodStandards,
         customPrompt,
-        stream: true,
       };
 
-      const customKey = localStorage.getItem('gocsps_gemini_api_key') || '';
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (customKey) {
-        headers['x-gemini-api-key'] = customKey;
-      }
 
-      const res = await fetch('/api/analyze-safety', {
+      setAnalysisStage('submitting');
+      setAnalysisStatusText('Submitting media to Argus AI inspection engine...');
+
+      const startRes = await fetch('/api/analyze-safety/start', {
         method: 'POST',
         headers,
         body: JSON.stringify(requestBody),
       });
-
-      const contentType = res.headers.get('content-type') || '';
-      let data: any = null;
-
-      if (contentType.includes('application/x-ndjson') && res.body) {
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = '';
-
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop() || '';
-          for (const rawLine of lines) {
-            const trimmed = rawLine.trim();
-            if (!trimmed) continue;
-            const evt = JSON.parse(trimmed);
-            if (evt.type === 'progress') {
-              setAnalysisStage(evt.stage || '');
-              setAnalysisStatusText(evt.message || '');
-            } else if (evt.type === 'error') {
-              throw new Error(evt.error || 'AI Safety Analysis request failed.');
-            } else if (evt.type === 'result') {
-              data = evt;
-            }
-          }
-        }
-        if (buffer.trim()) {
-          const evt = JSON.parse(buffer.trim());
-          if (evt.type === 'error') {
-            throw new Error(evt.error || 'AI Safety Analysis request failed.');
-          } else if (evt.type === 'result') {
-            data = evt;
-          }
-        }
-      } else {
-        data = await res.json();
+      const startJson = await startRes.json().catch(() => null);
+      if (!startRes.ok || !startJson?.success || !startJson?.jobId) {
+        throw new Error(startJson?.error || `Failed to submit media to Argus AI (${startRes.status}).`);
       }
 
-      if (!res.ok || !data || !data.success || !data.data) {
-        throw new Error(data?.error || `AI Safety Analysis request failed (${res.status}).`);
-      }
+      const jobId: string = startJson.jobId;
+      try {
+        localStorage.setItem(
+          ACTIVE_ARGUS_JOB_KEY,
+          JSON.stringify({
+            jobId,
+            mediaUrl: targetMediaUrl,
+            mediaTitle,
+            mediaId: selectedMediaId,
+            isVid: isVideoMedia,
+            durationSec: videoDurationSecFromEl,
+            startedAt: Date.now(),
+          })
+        );
+      } catch (e) {}
 
-      let resultData: AISafetyAnalysis = {
-        ...data.data,
-        siteContext: data.data.siteContext || siteContext,
-        selectedStandards: data.data.selectedStandards || selectedStandards,
-        selectedFoodStandards: data.data.selectedFoodStandards || selectedFoodStandards,
-        mediaDurationSeconds: data.data.mediaDurationSeconds || requestBody.mediaDurationSeconds || videoDurationSecFromEl,
-      };
+      setAnalysisStage('polling');
+      setAnalysisStatusText(`Argus AI job ${jobId} queued. Inspecting media...`);
 
-      if (isVideoMedia && resultData?.detectedHazards?.length > 0) {
-        const videoBlob = uploadedVideoFile || (selectedMediaId ? await getVideoBlob(selectedMediaId) : null);
-        const enrichedHazards = await populateHazardFrameImages(resultData.detectedHazards, {
-          mediaUrl: selectedMediaUrl,
-          videoBlob,
-          itemId: selectedMediaId || `ai-${Date.now()}`,
-        });
-        resultData = { ...resultData, detectedHazards: enrichedHazards };
-      }
-
-      setAnalysisResult(resultData);
+      await pollAndLoadArgusJob(jobId, {
+        mediaUrl: targetMediaUrl,
+        isVid: isVideoMedia,
+        mediaId: selectedMediaId,
+        durationSec: videoDurationSecFromEl,
+        sessionToken,
+      });
     } catch (err: any) {
-      console.error('Error in AI analysis:', err);
+      if (!isMountedRef.current || pollSessionRef.current !== sessionToken) return;
+      try { localStorage.removeItem(ACTIVE_ARGUS_JOB_KEY); } catch (e) {}
+      console.warn('AI analysis error:', err?.message || err);
       setAnalysisResult(null);
       setErrorMsg(
         err?.message || 'AI Safety Analysis failed. Please verify your network connection and server configuration, then retry.'
       );
     } finally {
+      if (!isMountedRef.current || pollSessionRef.current !== sessionToken) return;
       setIsAnalyzing(false);
       setAnalysisStage('');
       setAnalysisStatusText('');
+      setAnalysisProgress(null);
+      setQueueMeta(null);
     }
   };
 
@@ -468,7 +698,24 @@ export const AITab: React.FC<AITabProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5 flex-wrap">
+          {/* Credits Left Badge */}
+          <div className="flex items-center gap-2 bg-slate-900/90 border border-cyan-500/30 px-3 py-1.5 rounded-xl text-xs">
+            <Coins className="w-4 h-4 text-cyan-400" />
+            <span className="text-slate-400">Credits Left:</span>
+            <span className="font-extrabold text-cyan-300">
+              {isUnlimitedUser(user?.email) ? 'Unlimited (∞)' : (user?.credits ?? 50)}
+            </span>
+            <button
+              onClick={() => {
+                if (onOpenPaywall) onOpenPaywall();
+              }}
+              className="ml-1 px-2.5 py-0.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-[11px] font-bold cursor-pointer transition-all shadow"
+            >
+              Refill
+            </button>
+          </div>
+
           <label className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 text-xs font-semibold border border-cyan-500/30 cursor-pointer transition-all flex items-center gap-1.5">
             <Upload className="w-3.5 h-3.5" />
             Upload New Media
@@ -539,18 +786,46 @@ export const AITab: React.FC<AITabProps> = ({
 
               {/* Scanning Overlay Animation */}
               {isAnalyzing && (
-                <div className="absolute inset-0 bg-cyan-950/80 backdrop-blur-sm flex flex-col items-center justify-center p-4 text-center z-20">
-                  <div className="w-16 h-16 rounded-full border-2 border-cyan-400 border-t-transparent animate-spin mb-3" />
-                  <span className="text-xs font-bold text-white animate-pulse">
-                    {analysisStage === 'pass1'
-                      ? 'Pass 1/2: Visual Frame Discovery'
-                      : analysisStage === 'pass2'
-                      ? 'Pass 2/2: Regulatory Audit Synthesis'
-                      : 'Sampling Full Media Timeline'}
+                <div className="absolute inset-0 bg-cyan-950/85 backdrop-blur-sm flex flex-col items-center justify-center p-4 text-center z-20">
+                  <div className="w-12 h-12 rounded-full border-2 border-cyan-400 border-t-transparent animate-spin mb-2.5" />
+                  <span className="text-xs font-bold text-white">
+                    {analysisStage === 'queued'
+                      ? `In Argus GPU Queue${queueMeta?.queuePosition ? ` (#${queueMeta.queuePosition})` : ''}`
+                      : analysisStage === 'fetching'
+                      ? 'Loading Finalized Report'
+                      : analysisStage === 'submitting'
+                      ? 'Submitting Media to Argus AI'
+                      : `Inspecting Media on Argus AI${analysisProgress !== null ? ` (${analysisProgress}%)` : ''}`}
                   </span>
-                  <span className="text-[10px] text-cyan-300 mt-1 max-w-[240px]">
-                    {analysisStatusText || 'Running two-pass Gemini 4 Hydrogen safety audit...'}
+                  <span className="text-[10px] text-cyan-200 mt-1 max-w-[260px] line-clamp-2">
+                    {analysisStatusText || 'Running Argus AI visual & regulatory safety audit...'}
                   </span>
+                  {(analysisProgress !== null || queueMeta?.activeJobProgress !== undefined) && (
+                    <div className="w-48 h-1.5 bg-slate-800 rounded-full overflow-hidden mt-2.5 border border-cyan-500/30">
+                      <div
+                        className="h-full bg-gradient-to-r from-cyan-400 to-blue-500 transition-all duration-500"
+                        style={{
+                          width: `${Math.max(
+                            4,
+                            Math.min(
+                              100,
+                              analysisStage === 'queued' && queueMeta?.activeJobProgress !== undefined
+                                ? queueMeta.activeJobProgress
+                                : (analysisProgress ?? 5)
+                            )
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleCancelAnalysis}
+                    className="mt-3 px-2.5 py-1 rounded-lg bg-slate-900/90 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700 text-[10px] font-semibold flex items-center gap-1 transition-all cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                    Cancel
+                  </button>
                 </div>
               )}
             </div>
@@ -591,11 +866,11 @@ export const AITab: React.FC<AITabProps> = ({
             {/* Trigger Button */}
             <button
               onClick={handleRunAnalysis}
-              disabled={isAnalyzing}
+              disabled={isAnalyzing || isProcessingVideo}
               className="w-full py-3 px-4 rounded-xl font-bold text-xs bg-gradient-to-r from-cyan-500 via-blue-600 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 text-slate-950 shadow-lg shadow-cyan-500/25 transition-all flex items-center justify-center gap-2 active:scale-95 disabled:opacity-50"
             >
               <Scan className="w-4 h-4" />
-              <span>{isAnalyzing ? 'Analyzing Media...' : 'Analyze Safety & Key Breakdown'}</span>
+              <span>{isProcessingVideo ? 'Preparing Video...' : isAnalyzing ? 'Analyzing Media...' : 'Analyze Safety & Key Breakdown'}</span>
             </button>
           </div>
         </div>
@@ -630,22 +905,52 @@ export const AITab: React.FC<AITabProps> = ({
               <Scan className={`w-12 h-12 text-cyan-400 mx-auto ${isAnalyzing ? 'animate-spin' : 'animate-pulse'}`} />
               <h3 className="text-base font-bold text-white">
                 {isAnalyzing
-                  ? analysisStage === 'pass1'
-                    ? 'Pass 1/2: Inspecting Sampled Frames'
-                    : analysisStage === 'pass2'
-                    ? 'Pass 2/2: Correlating Checked Safety Codes'
-                    : 'Sampling Media Timeline'
+                  ? analysisStage === 'queued'
+                    ? `Waiting for GPU Worker${queueMeta?.queuePosition ? ` (Position #${queueMeta.queuePosition})` : ''}`
+                    : analysisStage === 'fetching'
+                    ? 'Finalizing Audit Report & Evidence Frames'
+                    : analysisStage === 'submitting'
+                    ? 'Uploading & Submitting Media to Argus AI'
+                    : `Argus AI Inspection in Progress${analysisProgress !== null ? ` (${analysisProgress}%)` : ''}`
                   : 'Ready to Inspect'}
               </h3>
               <p className="text-xs text-slate-400 max-w-md mx-auto">
                 {isAnalyzing ? (
-                  analysisStatusText || 'Running Gemini 4 Hydrogen two-pass visual & regulatory analysis...'
+                  analysisStatusText || 'Running Argus AI visual & regulatory safety evaluation...'
                 ) : (
                   <>
-                    Click <strong>"Analyze Safety & Key Breakdown"</strong> to run a two-pass Gemini 4 Hydrogen evaluation across the full media timeline.
+                    Click <strong>"Analyze Safety & Key Breakdown"</strong> to run an Argus AI visual & OSHA safety evaluation across the full media timeline.
                   </>
                 )}
               </p>
+              {isAnalyzing && (
+                <div className="max-w-xs mx-auto space-y-2 pt-1">
+                  <div className="w-full h-2 bg-slate-800 rounded-full overflow-hidden border border-slate-700">
+                    <div
+                      className="h-full bg-gradient-to-r from-cyan-400 to-blue-500 transition-all duration-500"
+                      style={{
+                        width: `${Math.max(
+                          4,
+                          Math.min(
+                            100,
+                            analysisStage === 'queued' && queueMeta?.activeJobProgress !== undefined
+                              ? queueMeta.activeJobProgress
+                              : (analysisProgress ?? 5)
+                          )
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCancelAnalysis}
+                    className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-all cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                    Cancel Current Job
+                  </button>
+                </div>
+              )}
             </div>
           ) : (
             <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-5">
@@ -653,13 +958,13 @@ export const AITab: React.FC<AITabProps> = ({
               <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 p-4 bg-slate-950 rounded-xl border border-slate-800">
                 <div className="flex items-center gap-3">
                   <div className={`w-14 h-14 rounded-2xl flex items-center justify-center font-extrabold text-xl border ${
-                    analysisResult.safetyScore >= 80
+                    (analysisResult.safetyScore ?? 0) >= 80
                       ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-                      : analysisResult.safetyScore >= 60
+                      : (analysisResult.safetyScore ?? 0) >= 60
                       ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
                       : 'bg-red-500/20 text-red-300 border-red-500/40'
                   }`}>
-                    {analysisResult.safetyScore}%
+                    {analysisResult.safetyScore ?? 0}%
                   </div>
                   <div>
                     <div className="flex items-center gap-2">
@@ -669,10 +974,10 @@ export const AITab: React.FC<AITabProps> = ({
                           ? 'bg-red-500/20 text-red-300 border-red-500/40'
                           : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
                       }`}>
-                        {analysisResult.riskLevel} RISK
+                        {analysisResult.riskLevel || 'MODERATE'} RISK
                       </span>
                     </div>
-                    <p className="text-xs text-slate-300 mt-0.5">{analysisResult.summary}</p>
+                    <p className="text-xs text-slate-300 mt-0.5">{analysisResult.summary || ''}</p>
                   </div>
                 </div>
 
@@ -729,17 +1034,17 @@ export const AITab: React.FC<AITabProps> = ({
               {/* Detected Hazards Breakdown */}
               <div className="space-y-2.5">
                 <h3 className={`text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 ${
-                  analysisResult.detectedHazards.length === 0 ? 'text-emerald-400' : 'text-amber-400'
+                  (analysisResult.detectedHazards?.length || 0) === 0 ? 'text-emerald-400' : 'text-amber-400'
                 }`}>
-                  {analysisResult.detectedHazards.length === 0 ? (
+                  {(analysisResult.detectedHazards?.length || 0) === 0 ? (
                     <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                   ) : (
                     <AlertTriangle className="w-4 h-4 text-amber-400" />
                   )}
-                  Key Breakdown of Hazards & Violations ({analysisResult.detectedHazards.length})
+                  Key Breakdown of Hazards & Violations ({analysisResult.detectedHazards?.length || 0})
                 </h3>
 
-                {analysisResult.detectedHazards.length === 0 ? (
+                {(analysisResult.detectedHazards?.length || 0) === 0 ? (
                   <div className="p-4 rounded-xl bg-emerald-950/40 border border-emerald-500/30 text-emerald-200 flex items-start gap-3">
                     <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
                     <div className="space-y-1">
@@ -753,7 +1058,7 @@ export const AITab: React.FC<AITabProps> = ({
                   </div>
                 ) : (
                   <div className="space-y-2.5">
-                    {analysisResult.detectedHazards.map((hazard, idx) => {
+                    {(analysisResult.detectedHazards || []).map((hazard, idx) => {
                       const isObserved =
                         !hazard.assessmentType ||
                         hazard.assessmentType.toLowerCase().includes('observed') ||
@@ -891,30 +1196,32 @@ export const AITab: React.FC<AITabProps> = ({
               </div>
 
               {/* PPE Compliance Checklist */}
-              <div className="space-y-2.5">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-cyan-400 flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4" />
-                  PPE Compliance Checklist
-                </h3>
+              {(analysisResult.ppeChecklist?.length || 0) > 0 && (
+                <div className="space-y-2.5">
+                  <h3 className="text-xs font-bold uppercase tracking-wider text-cyan-400 flex items-center gap-1.5">
+                    <ShieldCheck className="w-4 h-4" />
+                    PPE Compliance Checklist
+                  </h3>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  {analysisResult.ppeChecklist.map((ppe, idx) => (
-                    <div key={idx} className="p-2.5 bg-slate-950 rounded-xl border border-slate-800 flex items-center justify-between text-xs">
-                      <div>
-                        <span className="font-semibold text-white">{ppe.item}</span>
-                        <p className="text-[10px] text-slate-400">{ppe.notes}</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {(analysisResult.ppeChecklist || []).map((ppe, idx) => (
+                      <div key={idx} className="p-2.5 bg-slate-950 rounded-xl border border-slate-800 flex items-center justify-between text-xs">
+                        <div>
+                          <span className="font-semibold text-white">{ppe.item}</span>
+                          <p className="text-[10px] text-slate-400">{ppe.notes}</p>
+                        </div>
+                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${
+                          ppe.status === 'PASSED'
+                            ? 'bg-emerald-500/20 text-emerald-300'
+                            : 'bg-red-500/20 text-red-300'
+                        }`}>
+                          {ppe.status}
+                        </span>
                       </div>
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${
-                        ppe.status === 'PASSED'
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : 'bg-red-500/20 text-red-300'
-                      }`}>
-                        {ppe.status}
-                      </span>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Recommended Protocol */}
               {analysisResult.recommendedProtocol && (
@@ -927,6 +1234,16 @@ export const AITab: React.FC<AITabProps> = ({
           )}
         </div>
       </div>
+
+      <InsufficientCreditsModal
+        isOpen={showInsufficientModal}
+        onClose={() => setShowInsufficientModal(false)}
+        onOpenRefill={() => {
+          if (onOpenPaywall) onOpenPaywall();
+        }}
+        requiredCredits={requiredCreditsForCheck}
+        currentCredits={user?.credits ?? 50}
+      />
     </div>
   );
 };

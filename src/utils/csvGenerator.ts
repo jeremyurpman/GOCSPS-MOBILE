@@ -110,7 +110,7 @@ export function exportGalleryToCsv(items: GalleryItem[], activeFilterLabel: stri
     // Suggested Mitigation
     let mitigationStr = '';
     if (hazards.length > 0) {
-      mitigationStr = hazards.map((h, i) => `${i + 1}) ${h.correctiveAction}`).join('\n');
+      mitigationStr = hazards.map((h, i) => `${i + 1}) ${h.correctiveAction || 'Verify and remediate onsite.'}`).join('\n');
     } else if (item.analysisData?.recommendedProtocol) {
       mitigationStr = `1) ${item.analysisData.recommendedProtocol}`;
     } else {

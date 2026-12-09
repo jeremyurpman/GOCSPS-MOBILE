@@ -186,7 +186,7 @@ function resolveTrainingFlag(hazard: HazardItem | null, mitigation = ''): 'Yes' 
     hazard &&
     (hazard.severity === 'CRITICAL' ||
       hazard.severity === 'WARNING' ||
-      mitigation.toLowerCase().includes('train'))
+      (mitigation || '').toLowerCase().includes('train'))
   ) {
     return 'Yes';
   }
@@ -801,8 +801,8 @@ export async function exportGalleryToExcel(
       ? hazard.oshaMissingDetails || `${oshaRef} – ${hazard.description || hazard.title}`
       : 'No non-compliance identified in visual frame.';
     const mitigation = hazard
-      ? hazard.correctiveAction
-      : item.analysisData?.recommendedProtocol || 'Continue standard pre-task inspection and verify conditions onsite with HSE.';
+      ? (hazard.correctiveAction || 'Verify safe conditions onsite with qualified HSE professional.')
+      : (item.analysisData?.recommendedProtocol || 'Continue standard pre-task inspection and verify conditions onsite with HSE.');
     const trainingFlag = resolveTrainingFlag(hazard, mitigation);
     const trainingDetails =
       hazard?.trainingDetails ||
@@ -1145,15 +1145,16 @@ export async function exportGalleryToExcel(
 
     detailLines3.forEach(([lbl, val], lIdx) => {
       const r = rHdr3 + 1 + lIdx;
+      const safeVal = String(val || '');
       photoWs.mergeCells(r, 10, r, 11);
       photoWs.mergeCells(r, 12, r, 17);
       photoWs.getCell(r, 10).value = lbl;
       photoWs.getCell(r, 10).font = { name: 'Calibri', size: 9.5, bold: true, color: { argb: 'FF0F2744' } };
       photoWs.getCell(r, 10).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEDF2F7' } };
-      photoWs.getCell(r, 12).value = val;
+      photoWs.getCell(r, 12).value = safeVal;
       photoWs.getCell(r, 12).font = { name: 'Calibri', size: 9.5, color: { argb: 'FF0F172A' } };
       photoWs.getCell(r, 12).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
-      photoWs.getRow(r).height = Math.max(22, Math.ceil(val.length / 75) * 14);
+      photoWs.getRow(r).height = Math.max(22, Math.ceil(safeVal.length / 75) * 14);
     });
   }
 

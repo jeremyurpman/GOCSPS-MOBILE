@@ -6,10 +6,10 @@ import { promisify } from "util";
 import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, ThinkingLevel, Type } from "@google/genai";
 import dotenv from "dotenv";
-import FormData from "form-data";
-import fetch from "node-fetch";
 
-const execFileAsync = promisify(execFile);
+const execFileRawAsync = promisify(execFile);
+const execFileAsync = (cmd: string, args: string[], opts: Record<string, any> = {}) =>
+  execFileRawAsync(cmd, args, { maxBuffer: 20 * 1024 * 1024, ...opts });
 
 dotenv.config();
 
@@ -274,116 +274,144 @@ app.get("/api/health", (_req, res) => {
   res.json({ status: "ok", app: "GoCSPS Mobile Server" });
 });
 
-// AI Safety Hazard Analysis endpoint (Integrated with Argus AI headless API at Runpod)
-app.post("/api/analyze-safety", async (req, res) => {
-  const wantsStream = Boolean(req.body?.stream);
+const ARGUS_BASE_URL = "https://yt0b15a4m54hmm-5000.proxy.runpod.net";
+const ARGUS_BEARER_TOKEN = "argus_live_c4e3d92757ba99ed44e933e372be70ca6533204bc9c2db14";
 
-  const sendEvent = (payload: Record<string, any>) => {
-    if (wantsStream && !res.writableEnded) {
-      res.write(`${JSON.stringify(payload)}\n`);
+async function submitMediaToArgus(
+  body: Record<string, any>,
+  onProgress?: (stage: string, message: string) => void
+): Promise<string> {
+  const {
+    imageBase64,
+    mimeType,
+    customPrompt,
+    siteContext,
+    selectedStandards,
+    selectedFoodStandards,
+    sampledFrames,
+  } = body || {};
+
+  onProgress?.("submitting", "Preparing media for Argus AI inspection engine...");
+
+  let mediaBuffer: Buffer | null = null;
+  let fileName = "audit_media.jpg";
+  let fileMime = mimeType || "image/jpeg";
+
+  if (Array.isArray(sampledFrames) && sampledFrames.length > 0) {
+    const firstFrame = sampledFrames[0];
+    const cleanBase64 = String(firstFrame.imageBase64 || "").replace(/^data:[^;]+;base64,/, "");
+    mediaBuffer = Buffer.from(cleanBase64, "base64");
+    fileMime = firstFrame.mimeType || "image/jpeg";
+    fileName = "sampled_frame.jpg";
+  } else if (typeof imageBase64 === "string" && imageBase64.startsWith("/api/media/")) {
+    const mediaFileName = path.basename(imageBase64.split("?")[0]);
+    const mediaFilePath = path.join(UPLOADS_DIR, mediaFileName);
+    if (fs.existsSync(mediaFilePath)) {
+      mediaBuffer = fs.readFileSync(mediaFilePath);
+      fileName = mediaFileName;
+      const lowerName = mediaFileName.toLowerCase();
+      fileMime =
+        mimeType ||
+        (lowerName.endsWith(".mp4")
+          ? "video/mp4"
+          : lowerName.endsWith(".mov")
+          ? "video/quicktime"
+          : lowerName.endsWith(".webm")
+          ? "video/webm"
+          : lowerName.endsWith(".png")
+          ? "image/png"
+          : "image/jpeg");
     }
-  };
-
-  if (wantsStream) {
-    res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
-    res.setHeader("Cache-Control", "no-cache");
-    res.setHeader("Connection", "keep-alive");
+  } else if (typeof imageBase64 === "string" && (imageBase64.startsWith("http://") || imageBase64.startsWith("https://"))) {
+    try {
+      const remoteResp = await fetch(imageBase64, { signal: AbortSignal.timeout(60000) });
+      if (remoteResp.ok) {
+        mediaBuffer = Buffer.from(await remoteResp.arrayBuffer());
+        fileName = path.basename(imageBase64.split("?")[0]) || "remote_media.jpg";
+        fileMime = remoteResp.headers.get("content-type") || mimeType || "image/jpeg";
+      }
+    } catch (e) {
+      console.warn("Failed to fetch remote media for Argus analysis:", e);
+    }
+  } else if (typeof imageBase64 === "string" && imageBase64.startsWith("/")) {
+    const cleanRel = imageBase64.split("?")[0].replace(/^\/+/, "");
+    const candidatePublic = path.join(process.cwd(), "public", cleanRel);
+    const candidateRoot = path.join(process.cwd(), cleanRel);
+    const localPath = fs.existsSync(candidatePublic) ? candidatePublic : fs.existsSync(candidateRoot) ? candidateRoot : "";
+    if (localPath && fs.existsSync(localPath)) {
+      mediaBuffer = fs.readFileSync(localPath);
+      fileName = path.basename(localPath);
+      fileMime = mimeType || "image/jpeg";
+    }
+  } else if (typeof imageBase64 === "string" && imageBase64.length > 0 && !imageBase64.startsWith("blob:")) {
+    const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, "");
+    mediaBuffer = Buffer.from(cleanBase64, "base64");
+    fileName = imageBase64.startsWith("data:video/") ? "upload_video.mp4" : "upload_image.jpg";
+    fileMime = mimeType || (imageBase64.startsWith("data:video/") ? "video/mp4" : "image/jpeg");
   }
 
-  let tempMediaFilePath: string | null = null;
-
-  try {
-    const {
-      imageBase64,
-      mimeType,
-      customPrompt,
-      siteContext,
-      selectedStandards,
-      selectedFoodStandards,
-      sampledFrames,
-    } = req.body || {};
-
-    sendEvent({
-      type: "progress",
-      stage: "submitting",
-      message: "Submitting media to Argus AI inspection engine...",
-    });
-
-    let mediaBuffer: Buffer | null = null;
-    let fileName = "audit_media.jpg";
-    let fileMime = mimeType || "image/jpeg";
-
-    if (Array.isArray(sampledFrames) && sampledFrames.length > 0) {
-      const firstFrame = sampledFrames[0];
-      const cleanBase64 = String(firstFrame.imageBase64 || "").replace(/^data:[^;]+;base64,/, "");
-      mediaBuffer = Buffer.from(cleanBase64, "base64");
-      fileMime = firstFrame.mimeType || "image/jpeg";
-      fileName = "sampled_frame.jpg";
-    } else if (typeof imageBase64 === "string" && imageBase64.startsWith("/api/media/")) {
-      const mediaFileName = path.basename(imageBase64.split("?")[0]);
-      const mediaFilePath = path.join(UPLOADS_DIR, mediaFileName);
-      if (fs.existsSync(mediaFilePath)) {
-        mediaBuffer = fs.readFileSync(mediaFilePath);
-        fileName = mediaFileName;
-        fileMime = mimeType || (mediaFileName.endsWith(".mp4") ? "video/mp4" : "image/jpeg");
+  if (mediaBuffer && (fileMime === "image/gif" || fileName.match(/\.gif$/i))) {
+    const tempGifPath = path.join(UPLOADS_DIR, `temp_gif_${Date.now()}.gif`);
+    const tempFramePath = path.join(UPLOADS_DIR, `temp_frame_${Date.now()}.jpg`);
+    try {
+      fs.writeFileSync(tempGifPath, mediaBuffer);
+      await execFileAsync("ffmpeg", [
+        "-y",
+        "-i",
+        tempGifPath,
+        "-vframes",
+        "1",
+        "-q:v",
+        "2",
+        tempFramePath,
+      ]);
+      if (fs.existsSync(tempFramePath) && fs.statSync(tempFramePath).size > 0) {
+        mediaBuffer = fs.readFileSync(tempFramePath);
+        fileName = "audit_media.jpg";
+        fileMime = "image/jpeg";
       }
-    } else if (typeof imageBase64 === "string" && (imageBase64.startsWith("http://") || imageBase64.startsWith("https://"))) {
-      try {
-        const remoteResp = await fetch(imageBase64, { signal: AbortSignal.timeout(10000) });
-        if (remoteResp.ok) {
-          mediaBuffer = Buffer.from(await remoteResp.arrayBuffer());
-          fileName = path.basename(imageBase64.split("?")[0]) || "remote_media.jpg";
-          fileMime = remoteResp.headers.get("content-type") || mimeType || "image/jpeg";
-        }
-      } catch (e) {}
-    } else if (typeof imageBase64 === "string" && imageBase64.startsWith("/")) {
-      const cleanRel = imageBase64.split("?")[0].replace(/^\/+/, "");
-      const candidatePublic = path.join(process.cwd(), "public", cleanRel);
-      const candidateRoot = path.join(process.cwd(), cleanRel);
-      const localPath = fs.existsSync(candidatePublic) ? candidatePublic : fs.existsSync(candidateRoot) ? candidateRoot : "";
-      if (localPath && fs.existsSync(localPath)) {
-        mediaBuffer = fs.readFileSync(localPath);
-        fileName = path.basename(localPath);
-        fileMime = mimeType || "image/jpeg";
-      }
-    } else if (typeof imageBase64 === "string" && imageBase64.length > 0 && !imageBase64.startsWith("blob:")) {
-      const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, "");
-      mediaBuffer = Buffer.from(cleanBase64, "base64");
-      fileName = imageBase64.startsWith("data:video/") ? "upload_video.mp4" : "upload_image.jpg";
-      fileMime = mimeType || (imageBase64.startsWith("data:video/") ? "video/mp4" : "image/jpeg");
+    } catch (gifErr) {
+      console.warn("GIF to JPEG conversion failed:", gifErr);
+    } finally {
+      try { if (fs.existsSync(tempGifPath)) fs.unlinkSync(tempGifPath); } catch (e) {}
+      try { if (fs.existsSync(tempFramePath)) fs.unlinkSync(tempFramePath); } catch (e) {}
     }
-
-    if (mediaBuffer && (fileMime === "image/gif" || fileName.match(/\.gif$/i))) {
-      const tempGifPath = path.join(UPLOADS_DIR, `temp_gif_${Date.now()}.gif`);
-      const tempFramePath = path.join(UPLOADS_DIR, `temp_frame_${Date.now()}.jpg`);
+  } else if (mediaBuffer && (fileMime.startsWith("video/") || fileName.match(/\.(mp4|mov|m4v|webm|3gp|3g2|mkv|avi|ogv|ts|mts|wmv|flv)$/i))) {
+    // Send the full video (never a single frame) so Argus analyzes the entire timeline and returns all hazards.
+    // Only transcode if the video is not already universal H.264 yuv420p MP4.
+    const tempInputPath = path.join(UPLOADS_DIR, `temp_in_${Date.now()}${path.extname(fileName) || ".mp4"}`);
+    const tempOutputPath = path.join(UPLOADS_DIR, `temp_out_${Date.now()}.mp4`);
+    try {
+      fs.writeFileSync(tempInputPath, mediaBuffer);
+      let alreadyUniversalMp4 = false;
       try {
-        fs.writeFileSync(tempGifPath, mediaBuffer);
-        await execFileAsync("ffmpeg", [
-          "-y",
-          "-i",
-          tempGifPath,
-          "-vframes",
-          "1",
-          "-q:v",
-          "2",
-          tempFramePath,
+        const { stdout } = await execFileAsync("ffprobe", [
+          "-v",
+          "quiet",
+          "-print_format",
+          "json",
+          "-show_streams",
+          tempInputPath,
         ]);
-        if (fs.existsSync(tempFramePath) && fs.statSync(tempFramePath).size > 0) {
-          mediaBuffer = fs.readFileSync(tempFramePath);
-          fileName = "audit_media.jpg";
-          fileMime = "image/jpeg";
-        }
-      } catch (gifErr) {
-        console.warn("GIF to JPEG conversion failed:", gifErr);
-      } finally {
-        try { if (fs.existsSync(tempGifPath)) fs.unlinkSync(tempGifPath); } catch (e) {}
-        try { if (fs.existsSync(tempFramePath)) fs.unlinkSync(tempFramePath); } catch (e) {}
+        const probe = JSON.parse(stdout || "{}");
+        const videoStream = Array.isArray(probe.streams)
+          ? probe.streams.find((s: any) => s.codec_type === "video")
+          : null;
+        const codec = (videoStream?.codec_name || "").toLowerCase();
+        const pixFmt = (videoStream?.pix_fmt || "").toLowerCase();
+        alreadyUniversalMp4 =
+          fileName.toLowerCase().endsWith(".mp4") &&
+          codec === "h264" &&
+          pixFmt === "yuv420p";
+      } catch (probeErr) {
+        console.warn("ffprobe check failed, normalizing video to H.264 MP4:", probeErr);
       }
-    } else if (mediaBuffer && (fileMime.startsWith("video/") || fileName.match(/\.(mp4|mov|m4v|webm|3gp|mkv|avi)$/i))) {
-      const tempInputPath = path.join(UPLOADS_DIR, `temp_in_${Date.now()}${path.extname(fileName) || '.mp4'}`);
-      const tempOutputPath = path.join(UPLOADS_DIR, `temp_out_${Date.now()}.mp4`);
-      try {
-        fs.writeFileSync(tempInputPath, mediaBuffer);
+
+      if (alreadyUniversalMp4) {
+        fileName = fileName.toLowerCase().endsWith(".mp4") ? fileName : "audit_video.mp4";
+        fileMime = "video/mp4";
+      } else {
+        onProgress?.("preparing", "Normalizing full video stream for Argus AI...");
         await execFileAsync("ffmpeg", [
           "-y",
           "-i",
@@ -406,156 +434,348 @@ app.post("/api/analyze-safety", async (req, res) => {
           fileName = "audit_video.mp4";
           fileMime = "video/mp4";
         }
-      } catch (transcodeErr) {
-        console.warn("Video normalization failed:", transcodeErr);
-      } finally {
-        try { if (fs.existsSync(tempInputPath)) fs.unlinkSync(tempInputPath); } catch (e) {}
-        try { if (fs.existsSync(tempOutputPath)) fs.unlinkSync(tempOutputPath); } catch (e) {}
       }
+    } catch (transcodeErr) {
+      console.warn("Video normalization failed, sending original video bytes:", transcodeErr);
+      if (!fileName.toLowerCase().endsWith(".mp4")) {
+        fileName = `${path.basename(fileName, path.extname(fileName)) || "audit_video"}.mp4`;
+      }
+      fileMime = "video/mp4";
+    } finally {
+      try { if (fs.existsSync(tempInputPath)) fs.unlinkSync(tempInputPath); } catch (e) {}
+      try { if (fs.existsSync(tempOutputPath)) fs.unlinkSync(tempOutputPath); } catch (e) {}
     }
+  }
 
-    if (!mediaBuffer || mediaBuffer.length === 0) {
-      mediaBuffer = Buffer.from("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAFKAAEAAAIBAAIB", "base64");
+  if (!mediaBuffer || mediaBuffer.length === 0) {
+    throw new Error("Could not load media file for Argus analysis. Please wait for upload to complete or re-upload the file.");
+  }
+
+  const promptText = [
+    siteContext ? `Environment: ${siteContext}` : "",
+    Array.isArray(selectedStandards) && selectedStandards.length > 0 ? `Standards: ${selectedStandards.join(", ")}` : "",
+    Array.isArray(selectedFoodStandards) && selectedFoodStandards.length > 0 ? `Food Standards: ${selectedFoodStandards.join(", ")}` : "",
+    customPrompt ? `Notes: ${customPrompt}` : "",
+  ].filter(Boolean).join(" | ");
+
+  const form = new FormData();
+  form.append("image", new Blob([new Uint8Array(mediaBuffer)], { type: fileMime }), fileName);
+  if (promptText) {
+    form.append("prompt", promptText);
+  }
+
+  onProgress?.("submitting", "Submitting media to Argus AI inspection engine...");
+
+  let submitResp: Response;
+  try {
+    submitResp = await fetch(`${ARGUS_BASE_URL}/api/v1/audit/image`, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${ARGUS_BEARER_TOKEN}`,
+        "Accept": "application/json",
+      },
+      body: form,
+      signal: AbortSignal.timeout(300000),
+    });
+  } catch (netErr: any) {
+    console.warn("Argus AI submit network error:", netErr?.message || netErr);
+    throw new Error("Argus AI is offline or unreachable. Please verify your Runpod instance is running and the proxy URL is correct.");
+  }
+
+  if (!submitResp.ok) {
+    if (submitResp.status === 401 || submitResp.status === 403) {
+      throw new Error("Argus AI authentication failed: Invalid or incorrect API Key / Bearer Token.");
     }
+    const errBody = await submitResp.text().catch(() => "");
+    throw new Error(`Argus AI returned error (${submitResp.status}): ${errBody || "Argus AI currently offline give 5 minutes then try again"}`);
+  }
 
-    const promptText = [
-      siteContext ? `Environment: ${siteContext}` : "",
-      Array.isArray(selectedStandards) && selectedStandards.length > 0 ? `Standards: ${selectedStandards.join(", ")}` : "",
-      Array.isArray(selectedFoodStandards) && selectedFoodStandards.length > 0 ? `Food Standards: ${selectedFoodStandards.join(", ")}` : "",
-      customPrompt ? `Notes: ${customPrompt}` : "",
-    ].filter(Boolean).join(" | ");
+  const submitJson: any = await submitResp.json();
+  const jobId = submitJson.job_id;
+  if (!jobId) {
+    throw new Error("Argus AI did not return a valid job_id.");
+  }
+  return jobId;
+}
 
-    const form = new FormData();
-    form.append("image", mediaBuffer, { filename: fileName, contentType: fileMime });
-    if (promptText) {
-      form.append("prompt", promptText);
+async function fetchArgusJobResult(jobId: string): Promise<any> {
+  let resultResp: Response | null = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    resultResp = await fetch(`${ARGUS_BASE_URL}/api/v1/audit/jobs/${encodeURIComponent(jobId)}/result`, {
+      headers: { "Authorization": `Bearer ${ARGUS_BEARER_TOKEN}` },
+      signal: AbortSignal.timeout(60000),
+    });
+    if (resultResp.ok) break;
+    if (resultResp.status === 401 || resultResp.status === 403) {
+      throw new Error(`Argus AI authentication failed (${resultResp.status}).`);
     }
+    if (attempt < 3) {
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }
 
-    const argusBaseUrl = "https://yt0b15a4m54hmm-5000.proxy.runpod.net";
-    const bearerToken = "argus_live_c4e3d92757ba99ed44e933e372be70ca6533204bc9c2db14";
+  if (!resultResp || !resultResp.ok) {
+    throw new Error(`Failed to fetch Argus result: ${resultResp?.status || "unknown"}`);
+  }
 
-    let analysisData: any = null;
-    let engineUsed = "Argus AI (Runpod)";
+  const resultJson: any = await resultResp.json();
+  const analysisData = resultJson.result || resultJson.data || resultJson;
 
-    try {
-      sendEvent({
-        type: "progress",
-        stage: "submitting",
-        message: "Submitting media to Argus AI inspection engine...",
-      });
-
-      let submitResp;
-      try {
-        submitResp = await fetch(`${argusBaseUrl}/api/v1/audit/image`, {
-          method: "POST",
-          headers: {
-            "Authorization": `Bearer ${bearerToken}`,
-            "Accept": "application/json",
-            "Connection": "keep-alive",
-            ...form.getHeaders(),
-          },
-          body: form as any,
-          signal: AbortSignal.timeout(60000),
-        });
-      } catch (netErr: any) {
-        throw new Error("Argus AI is offline or unreachable. Please verify your Runpod instance is running and the proxy URL is correct.");
-      }
-
-      if (!submitResp.ok) {
-        if (submitResp.status === 401 || submitResp.status === 403) {
-          throw new Error("Argus AI authentication failed: Invalid or incorrect API Key / Bearer Token.");
-        }
-        throw new Error(`Argus AI returned error (${submitResp.status}): Please check your Runpod instance and API key configuration.`);
-      }
-
-      const submitJson: any = await submitResp.json();
-      const jobId = submitJson.job_id;
-      if (!jobId) {
-        throw new Error("Argus AI did not return a valid job_id.");
-      }
-
-      sendEvent({
-        type: "progress",
-        stage: "polling",
-        message: `Argus AI job ${jobId} submitted. Inspecting hazards...`,
-      });
-
-      let completed = false;
-
-      while (!completed) {
-        await new Promise((resolve) => setTimeout(resolve, 3000));
-
-        let pollResp;
-        try {
-          pollResp = await fetch(`${argusBaseUrl}/api/v1/audit/jobs/${jobId}`, {
-            headers: { "Authorization": `Bearer ${bearerToken}` },
-            signal: AbortSignal.timeout(10000),
-          });
-        } catch (e) {
-          continue;
-        }
-
-        if (!pollResp.ok) continue;
-
-        const pollJson: any = await pollResp.json();
-        if (pollJson.status === "completed") {
-          completed = true;
-          break;
-        } else if (pollJson.status === "failed") {
-          throw new Error(pollJson.error || "Argus AI audit job failed.");
-        }
-      }
-
-      sendEvent({
-        type: "progress",
-        stage: "fetching",
-        message: "Fetching finalized audit report and evidence frames...",
-      });
-
-      const resultResp = await fetch(`${argusBaseUrl}/api/v1/audit/jobs/${jobId}/result`, {
-        headers: { "Authorization": `Bearer ${bearerToken}` },
-        signal: AbortSignal.timeout(10000),
-      });
-
-      if (!resultResp.ok) {
-        throw new Error(`Failed to fetch Argus result: ${resultResp.status}`);
-      }
-
-      const resultJson: any = await resultResp.json();
-      analysisData = resultJson.result || resultJson.data || resultJson;
-
-      if (analysisData && Array.isArray(analysisData.detectedHazards)) {
-        for (const hazard of analysisData.detectedHazards) {
-          if (hazard.frameImageUrl) {
-            try {
-              const frameUrl = hazard.frameImageUrl.startsWith("http")
-                ? hazard.frameImageUrl
-                : `${argusBaseUrl}${hazard.frameImageUrl}`;
-              const frameResp = await fetch(frameUrl, {
-                headers: { "Authorization": `Bearer ${bearerToken}` },
-                signal: AbortSignal.timeout(5000),
-              });
-              if (frameResp.ok) {
-                const frameBuf = Buffer.from(await frameResp.arrayBuffer());
-                const frameFilename = path.basename(hazard.frameImageUrl.split("?")[0]) || `argus_${jobId}_frame.jpg`;
-                const localName = `argus_${jobId}_${frameFilename}`;
-                fs.writeFileSync(path.join(UPLOADS_DIR, localName), frameBuf);
+  // Localize Argus-authenticated frame URLs onto /api/media/ without altering any hazard entries or counts
+  if (analysisData && Array.isArray(analysisData.detectedHazards)) {
+    await Promise.all(
+      analysisData.detectedHazards.map(async (hazard: any) => {
+        if (hazard?.frameImageUrl && typeof hazard.frameImageUrl === "string") {
+          try {
+            const frameFilename = path.basename(hazard.frameImageUrl.split("?")[0]) || `argus_${jobId}_frame.jpg`;
+            const localName = `argus_${jobId}_${frameFilename}`;
+            const localPath = path.join(UPLOADS_DIR, localName);
+            if (fs.existsSync(localPath) && fs.statSync(localPath).size > 0) {
+              hazard.frameImageUrl = `/api/media/${localName}`;
+              return;
+            }
+            const frameUrl = hazard.frameImageUrl.startsWith("http")
+              ? hazard.frameImageUrl
+              : `${ARGUS_BASE_URL}${hazard.frameImageUrl}`;
+            const frameResp = await fetch(frameUrl, {
+              headers: { "Authorization": `Bearer ${ARGUS_BEARER_TOKEN}` },
+              signal: AbortSignal.timeout(15000),
+            });
+            if (frameResp.ok) {
+              const frameBuf = Buffer.from(await frameResp.arrayBuffer());
+              if (frameBuf.length > 0) {
+                fs.writeFileSync(localPath, frameBuf);
                 hazard.frameImageUrl = `/api/media/${localName}`;
               }
-            } catch (e) {}
-          }
+            }
+          } catch (e) {}
         }
+      })
+    );
+  }
+
+  return analysisData;
+}
+
+// Short-lived async Argus endpoints so multi-window video audits never hit proxy connection timeouts
+app.post("/api/analyze-safety/start", async (req, res) => {
+  try {
+    const jobId = await submitMediaToArgus(req.body || {});
+    return res.json({ success: true, jobId });
+  } catch (error: any) {
+    console.warn("Error in /api/analyze-safety/start:", error?.message || error);
+    return res.status(500).json({
+      success: false,
+      error: error?.message || "Argus AI is offline. Please spin up your Runpod instance and try again.",
+    });
+  }
+});
+
+app.get("/api/analyze-safety/jobs/:jobId", async (req, res) => {
+  const { jobId } = req.params;
+  try {
+    const pollResp = await fetch(`${ARGUS_BASE_URL}/api/v1/audit/jobs/${encodeURIComponent(jobId)}`, {
+      headers: { "Authorization": `Bearer ${ARGUS_BEARER_TOKEN}` },
+      signal: AbortSignal.timeout(15000),
+    });
+
+    if (!pollResp.ok) {
+      if (pollResp.status === 401 || pollResp.status === 403) {
+        return res.status(pollResp.status).json({
+          success: false,
+          status: "failed",
+          error: `Argus AI job status check failed (${pollResp.status}).`,
+        });
       }
-    } catch (runpodErr: any) {
-      console.error("Argus AI / Runpod error:", runpodErr);
-      throw new Error(runpodErr?.message || "Argus AI is offline. Please spin up your Runpod instance and try again.");
+      return res.json({
+        success: true,
+        job_id: jobId,
+        status: "running",
+        stage: "polling",
+        httpStatus: pollResp.status,
+        message: "Waiting for Argus AI worker...",
+      });
     }
+
+    const pollJson: any = await pollResp.json().catch(() => null);
+    if (!pollJson) {
+      return res.json({
+        success: true,
+        job_id: jobId,
+        status: "running",
+        stage: "polling",
+        message: "Waiting for Argus AI worker...",
+      });
+    }
+
+    // If queued behind another job on the single-GPU Runpod worker, fetch queue position & active job progress
+    if (pollJson.status === "queued") {
+      try {
+        const listResp = await fetch(`${ARGUS_BASE_URL}/api/v1/audit/jobs`, {
+          headers: { "Authorization": `Bearer ${ARGUS_BEARER_TOKEN}` },
+          signal: AbortSignal.timeout(6000),
+        });
+        if (listResp.ok) {
+          const listJson: any = await listResp.json().catch(() => null);
+          const jobs: any[] = Array.isArray(listJson?.jobs) ? listJson.jobs : [];
+          const activeJobs = jobs.filter((j) => j.status === "running" || j.status === "queued");
+          const runningJob = activeJobs.find((j) => j.status === "running");
+          const currentCreated = pollJson.created_at ? Date.parse(pollJson.created_at) : Infinity;
+          const jobsAhead = activeJobs.filter((j) => {
+            if (j.job_id === jobId) return false;
+            if (j.status === "running") return true;
+            const c = j.created_at ? Date.parse(j.created_at) : Infinity;
+            return c < currentCreated;
+          }).length;
+          const queuePosition = jobsAhead + 1;
+          const activeProgress = typeof runningJob?.progress === "number" ? runningJob.progress : undefined;
+          const activeMsg = runningJob?.message || "";
+          const queueLabel = jobsAhead > 0
+            ? `Queued (#${queuePosition} in GPU queue, ${jobsAhead} job${jobsAhead === 1 ? "" : "s"} ahead)`
+            : "Queued (next for GPU worker)";
+          const activeDetail = activeProgress !== undefined
+            ? ` — Current GPU job at ${activeProgress}%${activeMsg ? `: ${activeMsg}` : ""}`
+            : "";
+
+          return res.json({
+            success: true,
+            ...pollJson,
+            queuePosition,
+            jobsAhead,
+            activeJobProgress: activeProgress,
+            activeJobMessage: activeMsg,
+            message: `${queueLabel}${activeDetail}`,
+          });
+        }
+      } catch (queueErr) {}
+    }
+
+    return res.json({ success: true, ...pollJson });
+  } catch (err: any) {
+    // Transient network/proxy glitch while Runpod is busy — keep client polling
+    return res.json({
+      success: true,
+      job_id: jobId,
+      status: "running",
+      stage: "polling",
+      message: "Inspecting media on Argus AI...",
+    });
+  }
+});
+
+app.get("/api/analyze-safety/jobs/:jobId/result", async (req, res) => {
+  const { jobId } = req.params;
+  try {
+    const analysisData = await fetchArgusJobResult(jobId);
+    return res.json({
+      success: true,
+      data: analysisData,
+      analyzedAt: new Date().toISOString(),
+      engine: "Argus AI (Runpod)",
+    });
+  } catch (error: any) {
+    console.warn("Error in /api/analyze-safety/jobs/:jobId/result:", error?.message || error);
+    return res.status(500).json({
+      success: false,
+      error: error?.message || "Failed to retrieve Argus AI audit result.",
+    });
+  }
+});
+
+// AI Safety Hazard Analysis endpoint (Integrated with Argus AI headless API at Runpod)
+app.post("/api/analyze-safety", async (req, res) => {
+  const wantsStream = Boolean(req.body?.stream);
+
+  const sendEvent = (payload: Record<string, any>) => {
+    if (wantsStream && !res.writableEnded) {
+      res.write(`${JSON.stringify(payload)}\n`);
+    }
+  };
+
+  if (wantsStream) {
+    res.setHeader("Content-Type", "application/x-ndjson; charset=utf-8");
+    res.setHeader("Cache-Control", "no-cache");
+    res.setHeader("Connection", "keep-alive");
+  }
+
+  let tempMediaFilePath: string | null = null;
+
+  try {
+    const jobId = await submitMediaToArgus(req.body || {}, (stage, message) => {
+      sendEvent({ type: "progress", stage, message });
+    });
+
+    sendEvent({
+      type: "progress",
+      stage: "polling",
+      message: `Argus AI job ${jobId} submitted. Inspecting hazards...`,
+    });
+
+    let completed = false;
+    const pollStartedAt = Date.now();
+    const maxPollDurationMs = 60 * 60 * 1000;
+
+    while (!completed) {
+      if (Date.now() - pollStartedAt > maxPollDurationMs) {
+        throw new Error("Argus AI audit timed out waiting for completion.");
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+
+      let pollResp: Response;
+      try {
+        pollResp = await fetch(`${ARGUS_BASE_URL}/api/v1/audit/jobs/${jobId}`, {
+          headers: { "Authorization": `Bearer ${ARGUS_BEARER_TOKEN}` },
+          signal: AbortSignal.timeout(15000),
+        });
+      } catch (e) {
+        sendEvent({
+          type: "progress",
+          stage: "polling",
+          message: "Waiting for Argus AI worker...",
+        });
+        continue;
+      }
+
+      if (!pollResp.ok) {
+        if (pollResp.status === 401 || pollResp.status === 403 || pollResp.status === 404) {
+          throw new Error(`Argus AI job polling failed (${pollResp.status}).`);
+        }
+        continue;
+      }
+
+      const pollJson: any = await pollResp.json().catch(() => null);
+      if (!pollJson) continue;
+      if (pollJson.message || pollJson.stage) {
+        const pct = typeof pollJson.progress === "number" ? ` (${pollJson.progress}%)` : "";
+        sendEvent({
+          type: "progress",
+          stage: pollJson.stage || "polling",
+          message: `${pollJson.message || "Inspecting media..."}${pct}`,
+        });
+      }
+
+      if (pollJson.status === "completed") {
+        completed = true;
+        break;
+      } else if (pollJson.status === "failed" || pollJson.status === "error") {
+        throw new Error(pollJson.error || pollJson.message || "Argus AI audit job failed.");
+      }
+    }
+
+    sendEvent({
+      type: "progress",
+      stage: "fetching",
+      message: "Fetching finalized audit report and evidence frames...",
+    });
+
+    const analysisData = await fetchArgusJobResult(jobId);
 
     const payload = {
       success: true,
       data: analysisData,
       analyzedAt: new Date().toISOString(),
-      engine: engineUsed,
+      engine: "Argus AI (Runpod)",
     };
 
     sendEvent({ type: "result", ...payload });
@@ -564,7 +784,7 @@ app.post("/api/analyze-safety", async (req, res) => {
     }
     return res.json(payload);
   } catch (error: any) {
-    console.error("Error in /api/analyze-safety (Argus AI):", error);
+    console.warn("Argus AI analysis warning:", error?.message || error);
     const errMsg = error?.message || "Argus AI is offline. Please spin up your Runpod instance and try again.";
     if (wantsStream) {
       sendEvent({ type: "error", success: false, error: errMsg });
@@ -714,6 +934,12 @@ app.post("/api/auth/login", (req, res) => {
     return res.status(401).json({ error: "Incorrect password. Please check your credentials." });
   }
 
+  if (normalizedEmail === 'jeremy.urpman@gocsps.com') {
+    user.credits = 999999;
+  } else if (user.credits === undefined) {
+    user.credits = 50;
+  }
+
   res.json({
     success: true,
     token: `gocsps-token-${Date.now()}`,
@@ -744,7 +970,8 @@ app.post("/api/auth/signup", (req, res) => {
     subscriptionExpires: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
     cardNumberLast4: cardNumberLast4 || "4242",
     lastSynced: new Date().toISOString(),
-    gallery: [], // Distinct account-isolated gallery
+    gallery: [], // Distinct account-isolated gallery (blank as requested)
+    credits: normalizedEmail === 'jeremy.urpman@gocsps.com' ? 999999 : 50,
   };
 
   mockUserData[normalizedEmail] = newUser;

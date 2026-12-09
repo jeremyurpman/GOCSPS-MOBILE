@@ -21,6 +21,8 @@ export interface User {
   avatarUrl?: string;
   lastSynced: string;
   gallery?: GalleryItem[];
+  uid?: string;
+  credits?: number;
 }
 
 export interface SubscriptionPlan {

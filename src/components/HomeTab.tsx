@@ -18,6 +18,7 @@ import {
   FileCheck
 } from 'lucide-react';
 import { User, ARGlassesDevice, GalleryItem, NavTab } from '../types';
+import { isVideoGalleryItem, SAFE_PHOTO_URL } from '../utils/galleryUtils';
 
 interface HomeTabProps {
   user: User;
@@ -45,14 +46,14 @@ export const HomeTab: React.FC<HomeTabProps> = ({
     : 92;
 
   const totalHazardsFound = gallery.reduce(
-    (acc, item) => acc + (item.analysisData?.detectedHazards.length || 0),
+    (acc, item) => acc + (item.analysisData?.detectedHazards?.length || 0),
     0
   );
 
   const criticalViolations = gallery.reduce(
     (acc, item) =>
       acc +
-      (item.analysisData?.detectedHazards.filter((h) => h.severity === 'CRITICAL').length || 0),
+      (item.analysisData?.detectedHazards?.filter((h) => h.severity === 'CRITICAL').length || 0),
     0
   );
 
@@ -255,7 +256,28 @@ export const HomeTab: React.FC<HomeTabProps> = ({
               className="bg-slate-900/90 p-3 rounded-xl border border-slate-800 hover:border-slate-700 cursor-pointer transition-all flex gap-3 items-center group"
             >
               <div className="w-16 h-16 rounded-lg overflow-hidden bg-slate-950 flex-shrink-0 border border-slate-800 relative">
-                <img src={item.url} alt={item.title} className="w-full h-full object-cover group-hover:scale-105 transition-all" />
+                {isVideoGalleryItem(item) && !item.thumbnailUrl ? (
+                  <video
+                    src={item.url}
+                    muted
+                    playsInline
+                    preload="metadata"
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <img
+                    src={item.thumbnailUrl || item.url || SAFE_PHOTO_URL}
+                    alt={item.title}
+                    onError={(e) => {
+                      const target = e.currentTarget as HTMLImageElement;
+                      if (!target.dataset.fallbackApplied) {
+                        target.dataset.fallbackApplied = '1';
+                        target.src = SAFE_PHOTO_URL;
+                      }
+                    }}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-all"
+                  />
+                )}
                 {item.riskLevel && (
                   <span className={`absolute top-1 left-1 text-[8px] font-bold px-1 rounded text-white ${
                     item.riskLevel === 'CRITICAL' || item.riskLevel === 'HIGH' ? 'bg-red-600' : 'bg-emerald-600'
